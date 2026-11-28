@@ -1,23 +1,23 @@
 import type { AppLocale } from './i18n';
 import { REGION_ID } from './region';
+import { SEO_PAGES } from './seoCopy';
 
 const SITE_NAME = 'Môj Vlak';
 
 const DEFAULTS: Record<AppLocale, { title: string; description: string }> = {
   sk: {
-    title: 'Mapa vlakov a poloha vlakov ZSSK naživo | Môj Vlak',
-    description:
-      'Mapa vlakov Slovenska: poloha vlakov ZSSK naživo, meškanie, zastávky, odchody zo staníc a mimoriadnosti na trati. Kde je váš vlak práve teraz.',
+    title: SEO_PAGES.sk.title,
+    description: SEO_PAGES.sk.description,
   },
   cs: {
-    title: 'Mapa vlaků a poloha vlaků ZSSK živě | Môj Vlak',
+    title: 'Poloha vlaků ZSSK živě — mapa vlaků Slovenska | Môj Vlak',
     description:
-      'Mapa vlaků Slovenska: poloha vlaků ZSSK živě, zpoždění, zastávky, odjezdy ze stanic a mimořádnosti na trati. Kde je váš vlak právě teď.',
+      'Kde je váš vlak? Mapa vlaků Slovenska s aktuální polohou vlaků ZSSK, zpožděním, zastávkami a odjezdy ze stanic. Zdarma, bez registrace.',
   },
   en: {
-    title: 'Live train map of Slovakia – train positions | Môj Vlak',
+    title: 'Live ZSSK train positions — map of Slovakia | Môj Vlak',
     description:
-      'Môj Vlak shows where Slovak trains are right now: live positions on a map, delays, stop lists, station departures and disruption notices.',
+      'Where is your train? Live ZSSK positions on a map of Slovakia, with delays, stops and station departures. Free, no account.',
   },
 };
 
@@ -61,12 +61,12 @@ export function seoFor(locale: AppLocale, state: SeoState): { title: string; des
   if (REGION_ID === 'pid') {
     return {
       title: pick(
-        'Mapa vlakov Prahy a okolia (PID) naživo | Môj Vlak',
+        SEO_PAGES.pid.title,
         'Mapa vlaků Prahy a okolí (PID) živě | Môj Vlak',
         'Live train map of Prague and surroundings (PID) | Môj Vlak'
       ),
       description: pick(
-        'Poloha vlakov v Prahe a Stredočeskom kraji naživo: mapa vlakov PID s meškaním, zastávkami a trasou každého vlaku.',
+        SEO_PAGES.pid.description,
         'Poloha vlaků v Praze a Středočeském kraji živě: mapa vlaků PID se zpožděním, zastávkami a trasou každého vlaku.',
         'Where the trains of Prague and Central Bohemia are right now: live PID train positions with delays, stops and the route of each train.'
       ),
@@ -75,12 +75,12 @@ export function seoFor(locale: AppLocale, state: SeoState): { title: string; des
   if (REGION_ID === 'jmk') {
     return {
       title: pick(
-        'Mapa vlakov a MHD Brna a Juhomoravského kraja (JMK) naživo | Môj Vlak',
+        SEO_PAGES.jmk.title,
         'Mapa vlaků a MHD Brna a Jihomoravského kraje (JMK) živě | Môj Vlak',
         'Live train and tram map of Brno and South Moravia (JMK) | Môj Vlak'
       ),
       description: pick(
-        'Poloha vlakov, električiek, trolejbusov a autobusov v Brne a Juhomoravskom kraji naživo: mapa IDS JMK s meškaním, zastávkami a trasou každého vlaku.',
+        SEO_PAGES.jmk.description,
         'Poloha vlaků, tramvají, trolejbusů a autobusů v Brně a Jihomoravském kraji živě: mapa IDS JMK se zpožděním, zastávkami a trasou každého vlaku.',
         'Where the trains, trams, trolleybuses and buses of Brno and South Moravia are right now: live IDS JMK positions with delays, stops and the route of each train.'
       ),

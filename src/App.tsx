@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MapScene } from './components/MapScene';
+import type { MapTheme, MapViewControls } from './components/MapScene';
 import { abbreviationSteps, shortStationName, townOf } from './data/placeName';
 import { applySeo } from './seo';
 import { vagonwebTrainUrl } from './data/vagonweb';
@@ -42,7 +42,6 @@ import {
   type FocusedStation,
   type StationBoardRow,
 } from './data/stationBoard';
-import type { MapTheme, MapViewControls } from './components/MapScene';
 import {
   parseAppRoute,
   routeFromView,
@@ -543,6 +542,7 @@ function delayView(text: string): React.ReactNode {
 
 // The About article is only needed when opened: load it on demand.
 const AboutPanel = lazy(() => import('./components/AboutPanel').then((module) => ({ default: module.AboutPanel })));
+const MapScene = lazy(() => import('./components/MapScene').then((module) => ({ default: module.MapScene })));
 
 const App: React.FC = () => {
   const [trains, setTrains] = useState<TrainRenderState[]>([]);
@@ -1804,6 +1804,7 @@ const App: React.FC = () => {
       data-theme={theme}
     >
       <div className="shell__map">
+        <Suspense fallback={null}>
         <MapScene
           trains={trains}
           focusedStations={routeStations}
@@ -1833,6 +1834,7 @@ const App: React.FC = () => {
           transitStops={transitStops}
           userLocation={userLocation}
         />
+        </Suspense>
       </div>
       <header className="chrome">
         <div className={`chrome__brand ${panelOpen ? 'is-active' : ''}`}>

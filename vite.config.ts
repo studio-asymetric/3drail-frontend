@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { pageForPath, renderIndexHtml, robotsTxt, sitemapXml, SEO_PAGES } from './src/seoCopy';
+import { classifyPath, devPageMiss, NOT_FOUND_HTML } from './proxy/staticSite.mjs';
 
 
 /**
@@ -9,49 +13,55 @@ import react from '@vitejs/plugin-react';
 const SITE_URL = (process.env.VITE_SITE_URL ?? 'https://mojvlak.sk').replace(/\/+$/, '');
 
 function seoPlugin(): Plugin {
+  let outDir = 'dist';
+  let template = '';
   return {
     name: 'seo-site-url',
-    transformIndexHtml: (html) => html.split('%SITE_URL%').join(SITE_URL),
-    generateBundle() {
-      this.emitFile({
-        type: 'asset',
-        fileName: 'robots.txt',
-        source: [
-          'User-agent: *',
-          'Allow: /',
-          'Disallow: /proxy/',
-          'Disallow: /api/',
-          '',
-          `Sitemap: ${SITE_URL}/sitemap.xml`,
-          '',
-        ].join('\n'),
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const raw = req.url ?? '/';
+        const pathname = raw.split('?')[0] ?? '/';
+        const route = classifyPath(pathname);
+        if (route.kind === 'redirect') {
+          const query = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '';
+          res.statusCode = 301;
+          res.setHeader('Location', `${route.to}${query}`);
+          res.end();
+          return;
+        }
+        if (devPageMiss(pathname)) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.setHeader('X-Robots-Tag', 'noindex');
+          res.end(NOT_FOUND_HTML);
+          return;
+        }
+        next();
       });
-      this.emitFile({
-        type: 'asset',
-        fileName: 'sitemap.xml',
-        source: `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>${SITE_URL}/</loc>
-    <lastmod>${new Date().toISOString().slice(0, 10)}</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>${SITE_URL}/pid</loc>
-    <lastmod>${new Date().toISOString().slice(0, 10)}</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>${SITE_URL}/jmk</loc>
-    <lastmod>${new Date().toISOString().slice(0, 10)}</lastmod>
-    <changefreq>hourly</changefreq>
-    <priority>0.8</priority>
-  </url>
-</urlset>
-`,
-      });
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const url = ctx.originalUrl ?? ctx.path ?? '/';
+        if (ctx.server) {
+          return renderIndexHtml(html, pageForPath(url), SITE_URL);
+        }
+        template = html;
+        return renderIndexHtml(html, SEO_PAGES.sk, SITE_URL);
+      },
+    },
+    closeBundle() {
+      if (!template) return;
+      const dir = path.resolve(outDir);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'pid.html'), renderIndexHtml(template, SEO_PAGES.pid, SITE_URL));
+      fs.writeFileSync(path.join(dir, 'jmk.html'), renderIndexHtml(template, SEO_PAGES.jmk, SITE_URL));
+      fs.writeFileSync(path.join(dir, '404.html'), NOT_FOUND_HTML);
+      fs.writeFileSync(path.join(dir, 'sitemap.xml'), sitemapXml(SITE_URL));
+      fs.writeFileSync(path.join(dir, 'robots.txt'), robotsTxt(SITE_URL));
     },
   };
 }

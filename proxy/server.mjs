@@ -36,6 +36,7 @@ import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_
 import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
+import { classifyPath, NOT_FOUND_HTML } from './staticSite.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -1676,34 +1677,67 @@ function applyProxyPathParams(reqUrl) {
   }
 }
 
+function isInsideRoot(filePath) {
+  const root = path.resolve(staticRoot);
+  const resolved = path.resolve(filePath);
+  return resolved === root || resolved.startsWith(root + path.sep);
+}
+
+function cacheControlFor(filePath) {
+  const rel = filePath.split(path.sep).join('/');
+  if (rel.includes('/assets/')) return 'public, max-age=31536000, immutable';
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.html') return 'no-cache';
+  if (ext === '.xml' || ext === '.txt' || ext === '.webmanifest') return 'public, max-age=3600';
+  if (ext === '.woff2' || ext === '.png' || ext === '.svg' || ext === '.webp' || ext === '.ico' || ext === '.jpg' || ext === '.jpeg') {
+    return 'public, max-age=86400';
+  }
+  return 'public, max-age=3600';
+}
+
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.xml', '.txt', '.webmanifest']);
+
+function sendNotFoundPage(res) {
+  const file = staticRoot ? path.join(staticRoot, '404.html') : '';
+  const body = file && fs.existsSync(file) ? fs.readFileSync(file) : Buffer.from(NOT_FOUND_HTML);
+  res.setHeader('X-Robots-Tag', 'noindex');
+  sendCompressed(res, 404, body, 'text/html; charset=utf-8', { 'Cache-Control': 'no-cache' });
+}
+
+function sendStaticFile(res, filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  const type = MIME_TYPES[ext] ?? 'application/octet-stream';
+  const cache = cacheControlFor(filePath);
+  if (!COMPRESSIBLE.has(ext)) {
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+  sendCompressed(res, 200, fs.readFileSync(filePath), type, { 'Cache-Control': cache });
+}
+
 function serveStatic(reqUrl, res) {
-  const requested = reqUrl.pathname === '/' ? '/index.html' : decodeURIComponent(reqUrl.pathname);
-  if (requested === '/proxy' || requested.startsWith('/proxy/')) {
-    sendJson(res, 404, { error: 'Not found' });
+  const route = classifyPath(reqUrl.pathname);
+  if (route.kind === 'redirect') {
+    sendRedirect(res, `${route.to}${reqUrl.search}`);
     return;
   }
-  const filePath = path.normalize(path.join(staticRoot, requested));
-  if (!filePath.startsWith(staticRoot)) {
-    sendJson(res, 400, { error: 'Invalid path' });
+  if (route.kind === 'api-not-found') {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    sendJson(res, 404, { error: 'not_found' });
     return;
   }
-
-  const hasFile = fs.existsSync(filePath) && fs.statSync(filePath).isFile();
-  const hasExtension = path.extname(requested) !== '';
-  const candidate = hasFile
-    ? filePath
-    : hasExtension
-      ? null
-      : path.join(staticRoot, 'index.html');
-
-  if (!candidate || !fs.existsSync(candidate)) {
-    sendJson(res, 404, { error: 'Not found' });
+  if (route.kind !== 'spa' && route.kind !== 'file') {
+    sendNotFoundPage(res);
     return;
   }
-
-  const type = MIME_TYPES[path.extname(candidate).toLowerCase()] ?? 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': type });
-  fs.createReadStream(candidate).pipe(res);
+  const rel = route.file.replace(/^[/\\]+/, '');
+  const filePath = path.resolve(staticRoot, rel);
+  if (!isInsideRoot(filePath) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    sendNotFoundPage(res);
+    return;
+  }
+  sendStaticFile(res, filePath);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1713,11 +1747,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (classifyPath(reqUrl.pathname).kind === 'api-not-found') {
+      res.setHeader('X-Robots-Tag', 'noindex');
+      sendJson(res, 404, { error: 'not_found' });
+      return;
+    }
+
     if (!isProxyRequest(reqUrl)) {
       serveStatic(reqUrl, res);
       return;
     }
 
+    res.setHeader('X-Robots-Tag', 'noindex');
     applyProxyPathParams(reqUrl);
     const mode = proxyModeFromRequest(reqUrl);
     if (mode === 'osm') {
