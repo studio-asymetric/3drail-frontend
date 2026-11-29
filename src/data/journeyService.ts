@@ -1,5 +1,5 @@
 import { decodePolyline } from './routeService';
-import { regionsQuery } from '../region';
+import { REGION_ID, regionsQuery } from '../region';
 
 /**
  * Timetable-driven train positions.
@@ -443,12 +443,89 @@ export function scheduledAlong(journey: Journey, t: number, dwell: number): numb
 let lastJourneysEtag = '';
 
 /** True while the proxy is still reading the region's timetable (its answer is a placeholder). */
-export const journeysBuilding = () => lastJourneysEtag === '"building"';
+export const journeysBuilding = () => lastJourneysEtag.startsWith('"building');
+
+/**
+ * Route lines the browser already has, by `signature|tag` (the tag changes when a line's geometry
+ * does). They are most of the journeys payload and hardly change, so they are kept in memory between
+ * updates and in localStorage between visits; only the missing ones are fetched.
+ */
+const ROUTE_STORE_KEY = `mojvlak-routes-v1-${REGION_ID}`;
+const ROUTE_STORE_MAX = 600;
+let routeStore: Map<string, RawRoute> | null = null;
+let routeSaveTimer = 0;
+
+function routes(): Map<string, RawRoute> {
+  if (routeStore) return routeStore;
+  routeStore = new Map();
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(ROUTE_STORE_KEY) ?? 'null') as Array<[string, RawRoute]> | null;
+    if (Array.isArray(saved)) saved.forEach(([key, route]) => routeStore?.set(key, route));
+  } catch {
+    // private mode or a damaged entry: start empty
+  }
+  return routeStore;
+}
+
+function saveRoutesSoon() {
+  if (typeof window === 'undefined') return;
+  window.clearTimeout(routeSaveTimer);
+  routeSaveTimer = window.setTimeout(() => {
+    const store = routes();
+    // the most recently used are last in the map: keep those
+    const entries = [...store.entries()].slice(-ROUTE_STORE_MAX);
+    try {
+      window.localStorage.setItem(ROUTE_STORE_KEY, JSON.stringify(entries));
+    } catch {
+      // full or blocked: the routes are simply fetched again next time
+    }
+  }, 1500);
+}
+
+/** The lines for these signatures: from the store, and the missing ones from the proxy. */
+async function routesFor(tags: Record<string, string>, sigs: string[], signal?: AbortSignal) {
+  const store = routes();
+  const out: Record<string, RawRoute> = {};
+  const missing: string[] = [];
+  for (const sig of sigs) {
+    const key = `${sig}|${tags[sig] ?? ''}`;
+    const route = store.get(key);
+    if (route) {
+      store.delete(key);
+      store.set(key, route); // most recently used
+      out[sig] = route;
+    } else {
+      missing.push(sig);
+    }
+  }
+  // a few dozen signatures per request keeps the address short
+  for (let start = 0; start < missing.length; start += 60) {
+    const chunk = missing.slice(start, start + 60);
+    const response = await fetch(
+      `/proxy/routes?mode=routes&sigs=${chunk.map(encodeURIComponent).join(',')}${regionsQuery()}`,
+      { signal }
+    );
+    if (!response.ok) {
+      throw new Error(`Routes HTTP ${response.status}`);
+    }
+    const payload = (await response.json()) as { routes?: Record<string, RawRoute> };
+    for (const [sig, route] of Object.entries(payload.routes ?? {})) {
+      store.set(`${sig}|${tags[sig] ?? ''}`, route);
+      out[sig] = route;
+    }
+  }
+  if (missing.length > 0) saveRoutesSoon();
+  return out;
+}
 
 /** All running trains' journeys, or null when the list has not changed since the last call. */
 export async function fetchJourneys(signal?: AbortSignal): Promise<Map<string, Journey> | null> {
-  // no-cache: the browser revalidates with the ETag and gets a 304 when nothing changed.
-  const response = await fetch(`/proxy/journeys?mode=journeys&v=2${regionsQuery()}`, { signal, cache: 'no-cache' });
+  // no-cache: the browser revalidates with the ETag and gets a 304 when nothing changed. `routes=tags`:
+  // the timetables come with a tag per route line instead of the lines, which the browser keeps.
+  const response = await fetch(`/proxy/journeys?mode=journeys&v=2&routes=tags${regionsQuery()}`, {
+    signal,
+    cache: 'no-cache',
+  });
   if (!response.ok) {
     throw new Error(`Journeys HTTP ${response.status}`);
   }
@@ -458,8 +535,13 @@ export async function fetchJourneys(signal?: AbortSignal): Promise<Map<string, J
   }
   const payload = (await response.json()) as {
     routes?: Record<string, RawRoute>;
+    tags?: Record<string, string>;
     journeys?: Array<Parameters<typeof expandJourney>[0]>;
   };
+  if (!payload.routes && payload.tags) {
+    const sigs = [...new Set((payload.journeys ?? []).map((entry) => entry.sig))];
+    payload.routes = await routesFor(payload.tags, sigs, signal);
+  }
   const out = new Map<string, Journey>();
   (payload.journeys ?? []).forEach((entry) => {
     const raw = expandJourney(entry, payload.routes);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { aheadKinds, classifyStops, isNonStopName, normalizeStationName, parseTrainDetail } from './trainDetail.mjs';
@@ -251,6 +252,42 @@ function sendJson(res, statusCode, payload, meta) {
   sendCompressed(res, statusCode, body, 'application/json; charset=utf-8');
 }
 
+/** A short ETag for a body (strings and buffers; remembered per body so it is hashed once). */
+const etagMemo = new Map();
+function etagOf(body) {
+  if (Buffer.isBuffer(body)) {
+    let tag = etagMemo.get(body);
+    if (!tag) {
+      tag = `"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"`;
+      if (etagMemo.size > 64) etagMemo.clear();
+      etagMemo.set(body, tag);
+    }
+    return tag;
+  }
+  const key = `${body.length}:${body.slice(0, 64)}:${body.slice(-64)}`;
+  let entry = etagMemo.get(key);
+  if (!entry || entry.body !== body) {
+    entry = { body, tag: `"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"` };
+    if (etagMemo.size > 64) etagMemo.clear();
+    etagMemo.set(key, entry);
+  }
+  return entry.tag;
+}
+
+/**
+ * Sends a body the browser may keep: with an ETag, so asking again (another page of the site, the
+ * next visit) costs a 304 when it has not changed.
+ */
+function sendReusable(req, res, body, contentType, cacheControl, cacheKey = '') {
+  const etag = etagOf(body);
+  if (req?.headers['if-none-match'] === etag) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl, Vary: 'Accept-Encoding' });
+    res.end();
+    return;
+  }
+  sendCompressed(res, 200, body, contentType, { 'Cache-Control': cacheControl, ETag: etag }, cacheKey);
+}
+
 function collectCachedWays(prefix) {
   const byId = new Map();
   if (!fs.existsSync(config.osmCacheDir)) {
@@ -458,8 +495,8 @@ function scheduleJourneySync() {
   setInterval(run, JOURNEY_SYNC_MS);
 }
 
-function handleJourneys(req, res, reqUrl) {
-  const { body, etag } = regionHub.journeys(
+function currentJourneys(reqUrl) {
+  return regionHub.journeys(
     requestedRegions(reqUrl),
     {
       body: journeyStore.payload(),
@@ -467,6 +504,51 @@ function handleJourneys(req, res, reqUrl) {
     },
     onlyRegions(reqUrl)
   );
+}
+
+/**
+ * The journeys payload split in two: the timetables, and the route lines they run on. Lines hardly
+ * change, so the browser keeps them (also between visits) and fetches only the ones it lacks; each
+ * line has a tag that changes when its geometry does.
+ */
+const splitCache = new Map(); // etag -> { lite, routes, tags }
+function splitJourneys(body, etag) {
+  let split = splitCache.get(etag);
+  if (!split) {
+    const payload = JSON.parse(body);
+    const routes = payload.routes ?? {};
+    const tags = {};
+    for (const [sig, route] of Object.entries(routes)) {
+      tags[sig] = crypto.createHash('sha1').update(JSON.stringify(route)).digest('base64url').slice(0, 10);
+    }
+    const lite = JSON.stringify({ v: payload.v ?? 2, tags, journeys: payload.journeys ?? [] });
+    split = { lite, routes, tags };
+    if (splitCache.size > 8) splitCache.delete(splitCache.keys().next().value);
+    splitCache.set(etag, split);
+  }
+  return split;
+}
+
+/** Route lines by signature: `sigs=a,b,c` (the ones the browser does not have yet). */
+function handleRoutes(req, res, reqUrl) {
+  const { body, etag } = currentJourneys(reqUrl);
+  const { routes } = splitJourneys(body, etag);
+  const out = {};
+  for (const sig of (reqUrl.searchParams.get('sigs') ?? '').split(',')) {
+    if (sig && routes[sig]) out[sig] = routes[sig];
+  }
+  sendCompressed(res, 200, JSON.stringify({ routes: out }), 'application/json; charset=utf-8', {
+    'Cache-Control': 'no-cache',
+  });
+}
+
+function handleJourneys(req, res, reqUrl) {
+  const full = currentJourneys(reqUrl);
+  let { body, etag } = full;
+  if (reqUrl.searchParams.get('routes') === 'tags' && etag) {
+    body = splitJourneys(full.body, full.etag).lite;
+    etag = `${etag.replace(/"$/, '')}-t"`;
+  }
   if (etag && req.headers['if-none-match'] === etag) {
     res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
     res.end();
@@ -797,11 +879,11 @@ function sendRegionPending(res) {
   sendJson(res, 202, { status: 'building', retryMs: 4000, elements: [], stations: [] });
 }
 
-function handleStations(res, reqUrl) {
+function handleStations(req, res, reqUrl) {
   if (requestedRegions(reqUrl).length > 0) {
     const body = regionHub.stationsBody(requestedRegions(reqUrl));
     if (body) {
-      sendCompressed(res, 200, body, 'application/json; charset=utf-8', { 'Cache-Control': 'no-cache' });
+      sendReusable(req, res, body, 'application/json; charset=utf-8', 'no-cache', `stations-${requestedRegions(reqUrl)[0]}-${body.length}`);
     } else {
       sendRegionPending(res);
     }
@@ -1201,7 +1283,7 @@ out geom;`;
   }
 }
 
-async function handleOsm(reqUrl, res) {
+async function handleOsm(reqUrl, res, req) {
   const level = reqUrl.searchParams.get('level') ?? 'tile';
   fs.mkdirSync(config.osmCacheDir, { recursive: true });
 
@@ -1211,11 +1293,19 @@ async function handleOsm(reqUrl, res) {
       sendRegionPending(res);
       return;
     }
+    // the region's rails change only when its timetable is rebuilt: revalidated, mostly a 304
+    const etag = etagOf(pack);
+    if (req?.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+      res.end();
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
       'Content-Encoding': 'gzip',
       'Content-Length': String(pack.length),
       'Cache-Control': 'no-cache',
+      ETag: etag,
     });
     res.end(pack);
     return;
@@ -1483,9 +1573,18 @@ function requestOrigin(req) {
   return `${proto}://${req.headers.host ?? 'localhost'}`;
 }
 
+const styleBodies = new Map();
 async function handleStyle(req, reqUrl, res) {
   const theme = reqUrl.searchParams.get('theme') === 'dark' ? 'dark' : 'light';
-  sendJson(res, 200, withAbsoluteAssetUrls(railatlasStyle(theme), requestOrigin(req)));
+  const origin = requestOrigin(req);
+  const key = `${theme}|${origin}`;
+  let body = styleBodies.get(key);
+  if (!body) {
+    body = JSON.stringify(withAbsoluteAssetUrls(railatlasStyle(theme), origin));
+    styleBodies.set(key, body);
+  }
+  // the same on every page of the site: kept an hour, then revalidated
+  sendReusable(req, res, body, 'application/json; charset=utf-8', 'public, max-age=3600', `style-${key}`);
 }
 
 async function handleMaptiler(reqUrl, res) {
@@ -1762,7 +1861,7 @@ const server = http.createServer(async (req, res) => {
     applyProxyPathParams(reqUrl);
     const mode = proxyModeFromRequest(reqUrl);
     if (mode === 'osm') {
-      await handleOsm(reqUrl, res);
+      await handleOsm(reqUrl, res, req);
       return;
     }
     if (mode === 'water') {
@@ -1789,18 +1888,22 @@ const server = http.createServer(async (req, res) => {
       handleJourneys(req, res, reqUrl);
       return;
     }
+    if (mode === 'routes') {
+      handleRoutes(req, res, reqUrl);
+      return;
+    }
     if (mode === 'stops') {
       const body =
         requestedRegions(reqUrl).length > 0
           ? regionHub.stopsBody(requestedRegions(reqUrl), Number(reqUrl.searchParams.get('kinds') ?? 7))
           : null;
       if (body) {
-        sendCompressed(
+        sendReusable(
+          req,
           res,
-          200,
           body,
           'application/json; charset=utf-8',
-          { 'Cache-Control': 'public, max-age=600' },
+          'public, max-age=600',
           `stops${reqUrl.searchParams.get('kinds') ?? ''}-${requestedRegions(reqUrl)[0]}-${body.length}`
         );
       } else if (requestedRegions(reqUrl).length > 0) {
@@ -1813,12 +1916,12 @@ const server = http.createServer(async (req, res) => {
     if (mode === 'lines') {
       const body = requestedRegions(reqUrl).length > 0 ? regionHub.linesBody(requestedRegions(reqUrl)) : null;
       if (body) {
-        sendCompressed(
+        sendReusable(
+          req,
           res,
-          200,
           body,
           'application/json; charset=utf-8',
-          { 'Cache-Control': 'public, max-age=600' },
+          'public, max-age=600',
           `lines-${requestedRegions(reqUrl)[0]}-${body.length}`
         );
       } else if (requestedRegions(reqUrl).length > 0) {
@@ -1829,7 +1932,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (mode === 'stations') {
-      handleStations(res, reqUrl);
+      handleStations(req, res, reqUrl);
       return;
     }
     if (mode === 'disruptions') {
