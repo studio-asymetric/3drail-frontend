@@ -1,7 +1,7 @@
 {
   "name": "Môj Vlak – živá poloha vlakov",
   "short_name": "Môj Vlak",
-  "description": "Živá poloha vlakov ZSSK na mape Slovenska, meškania, zastávky a mimoriadnosti.",
+  "description": "Živá poloha všetkých vlakov na mape Slovenska (ZSSK, RegioJet, Leo Express aj ďalší), meškania, zastávky a mimoriadnosti.",
   "lang": "sk",
   "dir": "ltr",
   "start_url": "/",

@@ -19,6 +19,8 @@
     <meta name="format-detection" content="telephone=no" />
 
     <script>
+      // with JavaScript the map runs and its i button opens About: the crawlable copy below is not shown
+      document.documentElement.classList.add('js');
       try {
         document.documentElement.dataset.bootTheme = localStorage.getItem('railatlas-theme') === 'dark' ? 'dark' : 'light';
       } catch (error) {
@@ -30,8 +32,8 @@
       html[data-boot-theme='dark'],html[data-boot-theme='dark'] body{background:#292929}
       .seo-sheet{position:fixed;z-index:35;left:19px;bottom:16px;width:min(320px,calc(100vw - 280px));max-height:min(42vh,380px);margin:0;overflow:auto;border-radius:6px;background:#131313;color:#f4f4f4;box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif}
       html[data-boot-theme='light'] .seo-sheet,html[data-theme='light'] .seo-sheet{background:#f5f5f5;color:#111}
-      .seo-sheet summary{cursor:pointer;padding:8px 12px;font-weight:650;letter-spacing:-.02em}
-      .seo-sheet__body{padding:0 12px 12px}
+      .js .seo-sheet{display:none}
+      .seo-sheet__body{padding:12px}
       .seo-sheet h1{margin:0 0 8px;font-size:16px;line-height:1.25;letter-spacing:-.03em}
       .seo-sheet h2,.seo-sheet h3{margin:12px 0 4px;font-size:13px;line-height:1.3}
       .seo-sheet p,.seo-sheet li{margin:0 0 8px}
@@ -67,16 +69,6 @@
   <body>
     <div id="root"></div>
     %SEO_MAIN%
-    <script>
-      (function () {
-        var sheet = document.getElementById('seo-sheet');
-        if (!sheet) return;
-        try { if (sessionStorage.getItem('mojvlak-seo-sheet') === 'closed') sheet.removeAttribute('open'); } catch (error) {}
-        sheet.addEventListener('toggle', function () {
-          try { sessionStorage.setItem('mojvlak-seo-sheet', sheet.open ? 'open' : 'closed'); } catch (error) {}
-        });
-      })();
-    </script>
     <noscript>
       <p style="font-family: system-ui, sans-serif; text-align: center; padding: 2rem 1rem">
         Na zobrazenie mapy vlakov je potrebný JavaScript. / The live train map needs JavaScript.

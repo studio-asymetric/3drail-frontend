@@ -3,7 +3,7 @@
  * and the Slovak titles stay in sync with the tab title the app sets after load.
  * Lastmod changes only when this copy changes — not on every build.
  */
-export const SEO_LASTMOD = '2026-11-28';
+export const SEO_LASTMOD = '2026-11-29';
 
 export interface SeoFaq {
   q: string;
@@ -36,14 +36,14 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
     id: 'sk',
     path: '/',
     file: 'index.html',
-    title: 'Poloha vlakov ZSSK naživo — mapa vlakov Slovenska | Môj Vlak',
+    title: 'Poloha všetkých vlakov na Slovensku naživo | Môj Vlak',
     description:
-      'Kde je váš vlak? Mapa vlakov Slovenska s aktuálnou polohou vlakov ZSSK, meškaním, zastávkami a odchodmi zo staníc. Zadarmo, bez registrácie.',
+      'Kde je váš vlak? Živá mapa všetkých vlakov na Slovensku — ZSSK, RegioJet, Leo Express aj ďalší — s meškaním, zastávkami a odchodmi. Zadarmo.',
     ogAlt: 'Mapa vlakov Môj Vlak: poloha vlakov na mape Slovenska',
     h1: 'Poloha vlakov na mape Slovenska',
     blocks: [
       {
-        p: 'Kde je váš vlak? Môj Vlak je mapa vlakov Slovenska so živou polohou vlakov ZSSK. Na mape vidíte, kde je vlak práve teraz, koľko mešká a ktoré zastávky ho ešte čakajú.',
+        p: 'Kde je váš vlak? Môj Vlak je mapa vlakov Slovenska so živou polohou všetkých vlakov osobnej dopravy, bez ohľadu na dopravcu: ZSSK, RegioJet, Leo Express aj ďalší. Na mape vidíte, kde je vlak práve teraz, koľko mešká a ktoré zastávky ho ešte čakajú.',
       },
       { h2: 'Ako nájsť vlak podľa čísla alebo stanice' },
       {
@@ -52,7 +52,7 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
       { h2: 'Čo ukazuje mapa vlakov' },
       {
         ul: [
-          'Poloha vlakov osobnej dopravy na železniciach Slovenska, od osobných vlakov po rýchliky a diaľkové vlaky.',
+          'Poloha všetkých vlakov osobnej dopravy na železniciach Slovenska, od osobných vlakov po rýchliky a diaľkové vlaky, nech ich vypravuje ktokoľvek.',
           'Meškanie a zoznam zastávok s plánovanými aj skutočnými časmi.',
           'Odchody a príchody z vybranej stanice.',
           'Mimoriadnosti, keď ich zdroj zverejní: odrieknuté vlaky, výluky a náhradná autobusová doprava.',
@@ -81,7 +81,7 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
       },
     ],
     english:
-      'Môj Vlak (“My Train”) is a live train map of Slovakia: positions, delays, stops, station boards and disruption notices. Free, no account.',
+      'Môj Vlak (“My Train”) is a live map of every train in Slovakia, whichever operator runs it (ZSSK, RegioJet, Leo Express and others): positions, delays, stops, station boards and disruption notices. Free, no account.',
   },
   pid: {
     id: 'pid',
@@ -235,9 +235,7 @@ export function pageMainHtml(page: SeoPage): string {
   const faqs = page.faqs
     .map((faq) => `<h3>${escapeHtml(faq.q)}</h3>\n<p>${escapeHtml(faq.a)}</p>`)
     .join('\n');
-  return `<main class="seo-sheet">
-<details id="seo-sheet" open>
-<summary>O tejto mape</summary>
+  return `<main class="seo-sheet" id="seo-sheet">
 <div class="seo-sheet__body">
 <h1>${escapeHtml(page.h1)}</h1>
 ${blocksHtml(page.blocks)}
@@ -246,7 +244,6 @@ ${faqs}
 ${NAV}
 <p lang="en">${escapeHtml(page.english)}</p>
 </div>
-</details>
 </main>`;
 }
 

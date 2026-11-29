@@ -4,8 +4,8 @@ import type { AppLocale } from '../i18n';
 const AboutArticleEn = () => (
   <article className="about__copy">
     <p>
-      <strong>Môj Vlak</strong> is a live train map of Slovakia: every train on the Slovak network
-      on a tilted MapLibre map.
+      <strong>Môj Vlak</strong> is a live train map of Slovakia: every train on the Slovak network,
+      whichever operator runs it (ZSSK, RegioJet, Leo Express and others), on a tilted MapLibre map.
       Positions, delays, and stop-by-stop journeys sit on OpenStreetMap railway geometry. The
       background is a custom Môj Vlak style on OpenFreeMap (OpenMapTiles / OSM) with subdued
       hillshade from public Mapzen / AWS terrain tiles — no SBB or geOps basemap.
@@ -56,7 +56,7 @@ const AboutArticleSk = () => (
   <article className="about__copy">
     <p>
       <strong>Môj Vlak</strong> je mapa vlakov so živou polohou vlakov na Slovensku: všetky vlaky
-      na slovenskej sieti na naklonenej mape MapLibre. Polohy, meškania a trasa po zastávkach ležia na koľajniciach z OpenStreetMap.
+      na slovenskej sieti bez ohľadu na dopravcu (ZSSK, RegioJet, Leo Express aj ďalší) na naklonenej mape MapLibre. Polohy, meškania a trasa po zastávkach ležia na koľajniciach z OpenStreetMap.
       Podklad je vlastný štýl Môj Vlak na OpenFreeMap (OpenMapTiles / OSM) s tlmeným reliéfom z
       verejných dlaždíc Mapzen / AWS — bez podkladu SBB ani geOps.
     </p>
@@ -105,7 +105,7 @@ const AboutArticleCs = () => (
   <article className="about__copy">
     <p>
       <strong>Môj Vlak</strong> je mapa vlaků s živou polohou vlaků na Slovensku a v Praze a okolí: všechny
-      vlaky na slovenské síti a vlaky, metro, tramvaje a autobusy PID na nakloněné mapě MapLibre. Polohy,
+      vlaky na slovenské síti bez ohledu na dopravce (ZSSK, RegioJet, Leo Express i další) a vlaky, metro, tramvaje a autobusy PID na nakloněné mapě MapLibre. Polohy,
       zpoždění a trasa po zastávkách leží na kolejích z OpenStreetMap. Podklad je vlastní styl Môj Vlak na
       OpenFreeMap (OpenMapTiles / OSM) s tlumeným reliéfem z veřejných dlaždic Mapzen / AWS — bez podkladu
       SBB ani geOps.

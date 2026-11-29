@@ -10,14 +10,14 @@ const DEFAULTS: Record<AppLocale, { title: string; description: string }> = {
     description: SEO_PAGES.sk.description,
   },
   cs: {
-    title: 'Poloha vlaků ZSSK živě — mapa vlaků Slovenska | Môj Vlak',
+    title: 'Poloha všech vlaků na Slovensku živě | Môj Vlak',
     description:
-      'Kde je váš vlak? Mapa vlaků Slovenska s aktuální polohou vlaků ZSSK, zpožděním, zastávkami a odjezdy ze stanic. Zdarma, bez registrace.',
+      'Kde je váš vlak? Živá mapa všech vlaků na Slovensku — ZSSK, RegioJet, Leo Express i další — se zpožděním, zastávkami a odjezdy. Zdarma.',
   },
   en: {
-    title: 'Live ZSSK train positions — map of Slovakia | Môj Vlak',
+    title: 'Every train in Slovakia, live on a map | Môj Vlak',
     description:
-      'Where is your train? Live ZSSK positions on a map of Slovakia, with delays, stops and station departures. Free, no account.',
+      'Where is your train? Every train in Slovakia live — ZSSK, RegioJet, Leo Express and more — with delays, stops and station departures. Free.',
   },
 };
 

@@ -6,7 +6,8 @@ describe('seoFor', () => {
   it('titles the home page and stays under search-result limits', () => {
     const sk = seoFor('sk', { kind: 'home' });
     expect(sk.title).toBe(SEO_PAGES.sk.title);
-    expect(sk.title).toBe('Poloha vlakov ZSSK naživo — mapa vlakov Slovenska | Môj Vlak');
+    expect(sk.title).toBe('Poloha všetkých vlakov na Slovensku naživo | Môj Vlak');
+    expect(sk.description).toContain('RegioJet');
     expect(sk.title.length).toBeLessThanOrEqual(60);
     expect(sk.description).toBe(SEO_PAGES.sk.description);
     expect(sk.description.length).toBeLessThanOrEqual(155);
@@ -58,6 +59,8 @@ describe('crawlable pages', () => {
     expect(html).toContain('Odkiaľ sú dáta o polohe vlakov?');
     expect(html).toContain('Ako často sa poloha obnovuje?');
     expect(html).not.toContain('seo-fallback');
+    // no dropdown of its own: About is the i button
+    expect(html).not.toContain('<details');
   });
 
   it('lists only the three canonical urls, with a real lastmod and no priority', () => {
@@ -65,7 +68,7 @@ describe('crawlable pages', () => {
     expect(xml).toContain('<loc>https://mojvlak.sk/</loc>');
     expect(xml).toContain('<loc>https://mojvlak.sk/pid</loc>');
     expect(xml).toContain('<loc>https://mojvlak.sk/jmk</loc>');
-    expect(xml).toContain('<lastmod>2026-11-28</lastmod>');
+    expect(xml).toContain('<lastmod>2026-11-29</lastmod>');
     expect(xml).not.toContain('changefreq');
     expect(xml).not.toContain('priority');
     expect(pageForPath('/pid/').id).toBe('pid');
