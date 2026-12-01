@@ -13,7 +13,7 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { encodePolyline, traceRoute } from './railRoute.mjs';
+import { encodePolyline, ROUTE_ALGORITHM_VERSION, traceRoute } from './railRoute.mjs';
 import { classifyStops } from './trainDetail.mjs';
 
 /** Stop kind codes sent to browsers: 0 runs through, 1 passenger stop, 2 operational wait (crossing). */
@@ -263,7 +263,10 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       if (saved?.v !== JOURNEY_FORMAT_VERSION) {
         return;
       }
-      (saved.routes ?? []).forEach((route) => routes.set(route.sig, { ...route, line: null, cum: null }));
+      // Routes traced by an older pathfinder are traced again; the timetables stay.
+      if (saved.routeVersion === ROUTE_ALGORITHM_VERSION) {
+        (saved.routes ?? []).forEach((route) => routes.set(route.sig, { ...route, line: null, cum: null }));
+      }
       (saved.timetables ?? []).forEach((entry) => timetables.set(entry.train, entry));
       log(`Journey store loaded: ${routes.size} routes, ${timetables.size} timetables`);
     } catch {
@@ -279,6 +282,7 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       saveTimer = null;
       const body = JSON.stringify({
         v: JOURNEY_FORMAT_VERSION,
+        routeVersion: ROUTE_ALGORITHM_VERSION,
         routes: Array.from(routes.entries()).map(([sig, route]) => ({
           sig,
           encoded: route.encoded,

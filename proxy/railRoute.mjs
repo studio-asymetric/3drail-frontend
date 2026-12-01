@@ -32,7 +32,9 @@ const MIN_COMPONENT_NODES = 40;
 const DETOUR_RATIO = 2;
 const DETOUR_SLACK_METERS = 3500;
 
-export const ROUTE_ALGORITHM_VERSION = 1;
+// 2: lines that cut through each other next to where they join are not welded (Vinohrady).
+// 3: two straight lines crossing sharply on a shared vertex are not a junction (Vinohrady).
+export const ROUTE_ALGORITHM_VERSION = 3;
 
 function metersPerLng(lat) {
   return LNG_METERS_AT_EQUATOR * Math.cos((lat * Math.PI) / 180);
@@ -83,6 +85,16 @@ const SPIKE_METERS = 6;
 const DEGENERATE_METERS = 12;
 const WELD_METERS = 4;
 const WELD_ANGLE = 25;
+/** A crossing line already joined to the other within this far (m) along the track is not welded to it. */
+const CROSSING_JOINED_METERS = 300;
+/** A vertex this close (m) to another line lies on it: the two lines cut through each other. */
+const CROSSING_ON_LINE_METERS = 1;
+/** A shared vertex where two straight lines meet at least this sharply (degrees) is a crossing. */
+const CROSSING_MIN_DEGREES = 35;
+/** Directions out of a vertex within this (degrees) are one direction (a doubled track). */
+const CROSSING_GROUP_DEGREES = 20;
+/** How far from straight (degrees) a line may bend through the crossing vertex. */
+const CROSSING_STRAIGHT_SLACK = 25;
 
 /** Drop repeated points and a spike folded back at either end; [] for tiny loops. `keepShort` (raw OSM) keeps every way whole. */
 function cleanWayGeometry(geometry, keepShort = false) {
@@ -242,6 +254,74 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     });
   });
 
+  // Crossings that share a vertex: where exactly two straight lines meet at one point at a sharp
+  // angle, it is a crossing (a flyover, or a diamond), not a junction: a train cannot turn from
+  // one onto the other there (switches part at a few degrees). The vertex is split in two, one
+  // per line, so each line only runs straight through. Bratislava-Vinohrady: the station's tracks
+  // to Nové Mesto and the Nové Mesto - Rača line cross at 48 degrees on a shared vertex, and
+  // routes to Trnava turned onto the flyover there.
+  let crossingsSplit = 0;
+  const baseNodes = lat.length;
+  for (let node = 0; node < baseNodes; node += 1) {
+    const edges = adjacency[node];
+    if (edges.length < 4) {
+      continue;
+    }
+    // directions out of the vertex, edges within a few degrees taken as one (doubled tracks)
+    const groups = [];
+    edges.forEach((edge) => {
+      const heading = bearing(lat[node], lng[node], lat[edge.to], lng[edge.to]);
+      const group = groups.find((item) => angleBetween(item.heading, heading) <= CROSSING_GROUP_DEGREES);
+      if (group) {
+        group.edges.push(edge);
+      } else {
+        groups.push({ heading, edges: [edge] });
+      }
+    });
+    if (groups.length !== 4) {
+      continue;
+    }
+    // two straight lines: each direction has its opposite among the others
+    const opposite = (index) =>
+      groups.findIndex(
+        (other, j) => j !== index && angleBetween(groups[index].heading, other.heading) >= 180 - CROSSING_STRAIGHT_SLACK
+      );
+    const pair = opposite(0);
+    if (pair < 0) {
+      continue;
+    }
+    const rest = [1, 2, 3].filter((index) => index !== pair);
+    if (opposite(rest[0]) !== rest[1]) {
+      continue;
+    }
+    const axis = angleBetween(groups[0].heading, groups[rest[0]].heading);
+    if (Math.min(axis, 180 - axis) < CROSSING_MIN_DEGREES) {
+      continue;
+    }
+    // the second line gets a vertex of its own at the same place
+    const twin = lat.length;
+    lat.push(lat[node]);
+    lng.push(lng[node]);
+    adjacency.push([]);
+    const moved = [...groups[rest[0]].edges, ...groups[rest[1]].edges];
+    moved.forEach((edge) => {
+      adjacency[node] = adjacency[node].filter((item) => item !== edge);
+      adjacency[twin].push(edge);
+      adjacency[edge.to].forEach((back) => {
+        if (back.to === node) {
+          back.to = twin;
+        }
+      });
+      segments.forEach((segment) => {
+        if ((segment.a === node && segment.b === edge.to) || (segment.b === node && segment.a === edge.to)) {
+          if (segment.a === node) segment.a = twin;
+          else segment.b = twin;
+        }
+      });
+    });
+    crossingsSplit += 1;
+  }
+
   // Segment grid. Long segments cover every cell their bounding box touches.
   const grid = new Map();
   const indexSegment = (segmentIndex) => {
@@ -293,6 +373,59 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
       const delta = angleBetween(heading, segmentHeading);
       return delta <= WELD_ANGLE || delta >= 180 - WELD_ANGLE;
     });
+  /** Which side of the line a-b a node lies on (metres; + left, - right). */
+  const sideOf = (node, a, b) => {
+    const k = metersPerLng(lat[a]);
+    const bx = (lng[b] - lng[a]) * k;
+    const by = (lat[b] - lat[a]) * LAT_METERS;
+    const px = (lng[node] - lng[a]) * k;
+    const py = (lat[node] - lat[a]) * LAT_METERS;
+    const length = Math.hypot(bx, by);
+    return length > 0 ? (bx * py - by * px) / length : 0;
+  };
+  /** A line runs straight through `node` and its vertices before and after lie on either side of a-b. */
+  const passesAcross = (node, a, b) => {
+    const edges = adjacency[node];
+    for (let i = 0; i < edges.length; i += 1) {
+      for (let j = i + 1; j < edges.length; j += 1) {
+        const left = edges[i].to;
+        const right = edges[j].to;
+        const turn = angleBetween(
+          bearing(lat[node], lng[node], lat[left], lng[left]),
+          bearing(lat[node], lng[node], lat[right], lng[right])
+        );
+        if (turn < 150) {
+          continue;
+        }
+        const sideLeft = sideOf(left, a, b);
+        const sideRight = sideOf(right, a, b);
+        if (Math.abs(sideLeft) > 0.5 && Math.abs(sideRight) > 0.5 && Math.sign(sideLeft) !== Math.sign(sideRight)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  /** Whether `a` or `b` can be reached from `node` along the track within `limit` metres. */
+  const joinedWithin = (node, a, b, limit) => {
+    const seen = new Map([[node, 0]]);
+    const queue = [[node, 0]];
+    while (queue.length > 0) {
+      queue.sort((x, y) => x[1] - y[1]);
+      const [current, distance] = queue.shift();
+      if (current === a || current === b) {
+        return true;
+      }
+      for (const edge of adjacency[current]) {
+        const next = distance + edge.weight;
+        if (next <= limit && next < (seen.get(edge.to) ?? Infinity)) {
+          seen.set(edge.to, next);
+          queue.push([edge.to, next]);
+        }
+      }
+    }
+    return false;
+  };
   const nodeCount = lat.length;
   for (let node = 0; node < nodeCount; node += 1) {
     let best = null;
@@ -317,6 +450,24 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
       continue;
     }
     const { a, b } = segments[best.segmentIndex];
+    if (
+      best.hit.distance < CROSSING_ON_LINE_METERS &&
+      best.hit.t > 0.02 &&
+      best.hit.t < 0.98 &&
+      adjacency[a].length === 2 &&
+      adjacency[b].length === 2 &&
+      passesAcross(node, a, b) &&
+      joinedWithin(node, a, b, CROSSING_JOINED_METERS)
+    ) {
+      // Two plain lines that cut through each other (this vertex lies on the other line, in the
+      // middle of a stretch with no switch at either end, and its line goes on to the other side)
+      // and are already joined just before: they cross (a flyover, or a diamond where trains
+      // cannot change lines), this is not a second junction. Bratislava-Vinohrady: two tracks
+      // leave the same switch and cross on a bridge 150 m on; welding them let routes hop across.
+      // Station throats (vertices a few metres off, at switches) and junctions that are the only
+      // link between two lines are welded as before.
+      continue;
+    }
     if (best.hit.t <= 0.02 || best.hit.t >= 0.98) {
       const other = best.hit.t <= 0.02 ? a : b;
       link(node, other, distanceMeters(lat[node], lng[node], lat[other], lng[other]));
@@ -344,7 +495,7 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     }
   });
 
-  const stats = { welds, deadEnds: deadEnds.length, tJoins: 0, endBridges: 0, aheadBridges: 0 };
+  const stats = { welds, crossingsSplit, deadEnds: deadEnds.length, tJoins: 0, endBridges: 0, aheadBridges: 0 };
   const deadEndSet = new Set(deadEnds);
 
   deadEnds.forEach((node) => {
