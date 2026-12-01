@@ -170,25 +170,29 @@ export function estimatedDelayProfile(
     departure: string;
     foreign?: boolean;
   }>
-): Array<{ index: number; delay: number }> {
-  const out: Array<{ index: number; delay: number }> = [];
+): DelayEstimate[] {
+  const late = (planned: string, expected: string): number | null => {
+    const p = clockMinutes(planned);
+    const e = clockMinutes(expected);
+    if (p == null || e == null) {
+      return null;
+    }
+    let diff = e - p;
+    if (diff < -720) diff += 1440;
+    if (diff > 720) diff -= 1440;
+    return diff > 0 && diff < 600 ? diff * 60 : 0;
+  };
+  const out: DelayEstimate[] = [];
   for (const row of rows) {
     if (row.state === 'passed' || row.foreign || row.index == null) {
       continue;
     }
-    const planned = clockMinutes(row.scheduledDeparture || row.scheduledArrival);
-    const expected = clockMinutes(row.departure || row.arrival);
-    if (planned == null || expected == null) {
+    const arr = late(row.scheduledArrival || row.scheduledDeparture, row.arrival || row.departure);
+    const dep = late(row.scheduledDeparture || row.scheduledArrival, row.departure || row.arrival);
+    if (arr == null && dep == null) {
       continue;
     }
-    let diff = expected - planned;
-    if (diff < -720) {
-      diff += 1440;
-    }
-    if (diff > 720) {
-      diff -= 1440;
-    }
-    out.push({ index: row.index, delay: diff > 0 && diff < 600 ? diff * 60 : 0 });
+    out.push({ index: row.index, arr: arr ?? (dep as number), dep: dep ?? (arr as number) });
   }
   return out;
 }
@@ -201,10 +205,11 @@ const MIN_STOP_DWELL_SECONDS = 50;
 /**
  * ZSR times are whole minutes. A map that runs behind the real train is a problem for the
  * user, one that runs a little ahead is not, so every time is placed early in its minute:
- * an arrival at the start of it, a departure just after (14:05 leaves at 14:05:05).
+ * an arrival at the start of it, a departure a little after (14:05 leaves at 14:05:10: R 10729,
+ * estimated out of Bratislava at 17:55, should not be drawn leaving before that minute has begun).
  */
 const ARRIVE_AFTER_SECONDS = 0;
-const DEPART_AFTER_SECONDS = 5;
+const DEPART_AFTER_SECONDS = 10;
 /**
  * ZSR's delay is rounded up to whole minutes and was measured at the last station, while
  * trains tend to win some of it back. The model runs on this much less delay (never below
@@ -321,6 +326,12 @@ export function buildJourney(raw: RawJourney): Journey | null {
       stop.arr -= extra;
     }
   }
+  const runs = runsOf(stops);
+  return { train: raw.n, sig: raw.sig, lat, lng, cum, stops, sched, runs, at: raw.at ?? [], bus: raw.bus ?? [], ok: raw.ok };
+}
+
+/** Runs between the places the train stands (see Journey.runs). */
+function runsOf(stops: Journey['stops']): Journey['runs'] {
   const runs: Journey['runs'] = [];
   let runStart = stops.length > 0 ? stops[0].dep : 0;
   for (let index = 1; index < stops.length; index += 1) {
@@ -333,7 +344,66 @@ export function buildJourney(raw: RawJourney): Journey | null {
       runStart = stop.dep;
     }
   }
-  return { train: raw.n, sig: raw.sig, lat, lng, cum, stops, sched, runs, at: raw.at ?? [], bus: raw.bus ?? [], ok: raw.ok };
+  return runs;
+}
+
+/** ZSR's estimated delay (s) at one point of its list: on arrival and on departure. */
+export type DelayEstimate = { index: number; arr: number; dep: number };
+
+/** Past ZSR's last estimate, a late train is taken to run this much quicker than its timetable. */
+const CATCH_UP_RUN_FACTOR = 0.9;
+
+/**
+ * The journey moved onto ZSR's estimated times: each point's arrival by its estimated arrival
+ * delay and its departure by its estimated departure delay (a train often makes up time by a
+ * shorter stand: R 1814 reaches Lužianky 7 min late and leaves 5 min late). Points between two
+ * estimates take the delay between theirs. Past the last estimate (ZSR has none yet, e.g. a
+ * train still at its first station), each run takes 10% less than the timetable from the stop
+ * before, never earlier than the timetable, with the planned stand: the next estimates replace
+ * this as soon as ZSR gives them.
+ */
+export function estimatedJourney(journey: Journey, profile: DelayEstimate[]): Journey | null {
+  const points = profile
+    .map((point) => ({ along: journey.at[point.index] ?? null, arr: point.arr, dep: point.dep }))
+    .filter((point): point is { along: number; arr: number; dep: number } => point.along != null)
+    .sort((a, b) => a.along - b.along);
+  if (points.length === 0) {
+    return null;
+  }
+  const delaysAt = (along: number): { arr: number; dep: number } => {
+    const exact = points.find((point) => Math.abs(point.along - along) < 5);
+    if (exact) {
+      return exact;
+    }
+    if (along < points[0].along) {
+      return { arr: points[0].arr, dep: points[0].arr };
+    }
+    for (let i = 1; i < points.length; i += 1) {
+      if (along < points[i].along) {
+        const a = points[i - 1];
+        const b = points[i];
+        const delay = a.dep + ((b.arr - a.dep) * (along - a.along)) / (b.along - a.along);
+        return { arr: delay, dep: delay };
+      }
+    }
+    const last = points[points.length - 1];
+    return { arr: last.dep, dep: last.dep };
+  };
+  const lastEstimated = points[points.length - 1].along;
+  const stops: Journey['stops'] = [];
+  journey.stops.forEach((stop, index) => {
+    const before = stops[stops.length - 1];
+    if (before && stop.along > lastEstimated + 5) {
+      const plannedRun = stop.arr - journey.stops[index - 1].dep;
+      const arr = Math.max(stop.arr, before.dep + Math.max(0, plannedRun) * CATCH_UP_RUN_FACTOR);
+      stops.push({ ...stop, arr, dep: Math.max(stop.dep, arr + (stop.dep - stop.arr)) });
+      return;
+    }
+    const delay = delaysAt(stop.along);
+    const arr = Math.max(stop.arr + delay.arr, before ? before.dep : -Infinity);
+    stops.push({ ...stop, arr, dep: Math.max(stop.dep + delay.dep, arr) });
+  });
+  return { ...journey, stops, runs: runsOf(stops) };
 }
 
 /**
@@ -757,64 +827,47 @@ export class JourneyAnimator {
   private states = new Map<string, TrainModelState>();
   /** Delay (s) read off ZSR's own estimated times for a train's next station: beats the feed's delay. */
   private estimates = new Map<string, number>();
-  /** ZSR's estimated delay at each point ahead (row index -> s), for the open train. */
-  private profiles = new Map<string, Array<{ index: number; delay: number }>>();
+  /** ZSR's estimated delays at each point ahead, for the open train. */
+  private profiles = new Map<string, DelayEstimate[]>();
+  private shifted = new Map<string, { journey: Journey; profile: DelayEstimate[]; shifted: Journey | null }>();
 
   /** The estimated delays ahead of a train (see estimatedDelayProfile); null clears them. */
-  setEstimateProfile(train: string, profile: Array<{ index: number; delay: number }> | null) {
+  setEstimateProfile(train: string, profile: DelayEstimate[] | null) {
     if (!profile || profile.length === 0) {
       this.profiles.delete(train);
     } else {
       this.profiles.set(train, profile);
     }
+    this.shifted.delete(train);
   }
 
-  /**
-   * How much later than now (s) the train runs at `along` than at its last report, by ZSR's
-   * estimates: 0 without them. Between two estimated points the change is spread evenly.
-   */
-  private delayChange(train: string, journey: Journey, floor: number, along: number): number {
+  /** The journey on ZSR's estimated times, when the train has them. */
+  private estimatedFor(train: string, journey: Journey): Journey | null {
     const profile = this.profiles.get(train);
     if (!profile) {
-      return 0;
+      return null;
     }
-    const points = profile
-      .map((point) => ({ along: journey.at[point.index] ?? null, delay: point.delay }))
-      .filter((point): point is { along: number; delay: number } => point.along != null)
-      .sort((a, b) => a.along - b.along);
-    if (points.length === 0) {
-      return 0;
+    const cached = this.shifted.get(train);
+    if (cached && cached.journey === journey && cached.profile === profile) {
+      return cached.shifted;
     }
-    const at = (x: number) => {
-      if (x <= points[0].along) return points[0].delay;
-      for (let i = 1; i < points.length; i += 1) {
-        if (x <= points[i].along) {
-          const a = points[i - 1];
-          const b = points[i];
-          const span = b.along - a.along;
-          return span > 0 ? a.delay + ((b.delay - a.delay) * (x - a.along)) / span : b.delay;
-        }
-      }
-      return points[points.length - 1].delay;
-    };
-    return at(along) - at(floor);
+    const shifted = estimatedJourney(journey, profile);
+    this.shifted.set(train, { journey, profile, shifted });
+    return shifted;
   }
 
   /**
-   * Where timetable + delay puts the train at `tSeconds`, the delay following ZSR's estimates
-   * ahead (it differs from point to point): solved by a few rounds of "where would it be, so
-   * what is the delay there".
+   * Where the train should be at `tSeconds`: on ZSR's estimated times when there are any (each
+   * point reached at its estimated arrival and left at its estimated departure), else on the
+   * timetable plus the one delay.
    */
   private scheduledAlongAt(train: string, journey: Journey, state: TrainModelState, tSeconds: number): number | null {
-    let along = alongAtTime(journey, tSeconds - state.delaySeconds);
-    if (!this.profiles.has(train)) {
-      return along;
+    const estimated = this.estimatedFor(train, journey);
+    if (!estimated) {
+      return alongAtTime(journey, tSeconds - state.delaySeconds);
     }
-    for (let round = 0; round < 4 && along != null; round += 1) {
-      const delay = state.delaySeconds + this.delayChange(train, journey, state.floor, Math.max(along, state.floor));
-      along = alongAtTime(journey, tSeconds - delay);
-    }
-    return along;
+    // the estimates carry the delay; only time made up since (a lowered delay) moves it on
+    return alongAtTime(estimated, tSeconds - Math.min(0, state.delaySeconds - state.reportedDelay));
   }
 
   setEstimate(train: string, delaySeconds: number | null) {

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AppLocale, Copy } from '../i18n';
 import { AboutArticle } from './AboutArticle';
+import { MapLegend } from './MapLegend';
 import { DockInfoPanel, type DockInfoSheet } from './DockInfoPanel';
 
 export const AboutPanel: React.FC<{ onBack: () => void; copy: Copy; locale: AppLocale; sheet: DockInfoSheet }> = ({
@@ -18,6 +19,7 @@ export const AboutPanel: React.FC<{ onBack: () => void; copy: Copy; locale: AppL
     contentKey={`about-${locale}`}
     loadingLabel={copy.loadingAbout}
   >
+    <MapLegend locale={locale} />
     <AboutArticle locale={locale} />
   </DockInfoPanel>
 );

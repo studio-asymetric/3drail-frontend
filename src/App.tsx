@@ -499,6 +499,9 @@ const DockTitle: React.FC<{ properName: string; to: string; fallback: string }> 
   return (
     <span ref={ref} className={`dock__name${properName ? '' : ' dock__name--dest-only'}`}>
       {properName}
+      {/* a plain space, not a margin, before the arrow: it vanishes when the name wraps, so a
+          destination on its own line starts flush with the name above */}
+      {properName ? ' ' : null}
       <span className="dock__name-dest">
         <ArrowIcon />
         {steps[Math.min(step, steps.length - 1)]}
@@ -635,18 +638,19 @@ const App: React.FC = () => {
       [ref, ...current.filter((item) => searchRefId(item) !== searchRefId(ref))].slice(0, SEARCH_HISTORY_LIMIT)
     );
   }, []);
-  const [toasts, setToasts] = useState<Array<{ id: number; text: string }>>([]);
+  type ToastPill = { label: string; color: string };
+  const [toasts, setToasts] = useState<Array<{ id: number; text: string; pill?: ToastPill }>>([]);
   const toastSeqRef = useRef(0);
   const toastKeysRef = useRef(new Map<string, number>());
-  /** Small corner notice; `key` stops the same event from stacking up. */
-  const pushToast = useCallback((text: string, key = text, quietMs = 20_000) => {
+  /** Small corner notice; `key` stops the same event from stacking up; `pill`: the train it is about. */
+  const pushToast = useCallback((text: string, key = text, quietMs = 20_000, pill?: ToastPill) => {
     const now = Date.now();
     if (now - (toastKeysRef.current.get(key) ?? 0) < quietMs) {
       return;
     }
     toastKeysRef.current.set(key, now);
     const id = (toastSeqRef.current += 1);
-    setToasts((current) => [...current.slice(-2), { id, text }]);
+    setToasts((current) => [...current.slice(-2), { id, text, pill }]);
     window.setTimeout(() => {
       setToasts((current) => current.filter((item) => item.id !== id));
     }, 5200);
@@ -753,9 +757,45 @@ const App: React.FC = () => {
     () => trains.find((train) => train.trainNumber === focusedTrainNumber) ?? null,
     [trains, focusedTrainNumber]
   );
+  // Back on the page after a while (phone woken, tab brought back, page restored from the
+  // back/forward cache): once the first fresh list arrives, a selected or followed train that is
+  // no longer in it is deselected. Not while the page is in view: a train that drops out of the
+  // feed for a moment then stays open.
+  const wakeAtRef = useRef(0);
+  useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden) {
+        wakeAtRef.current = Date.now();
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        wakeAtRef.current = Date.now();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+  useEffect(() => {
+    if (!wakeAtRef.current || feedFetchedAt == null || feedFetchedAt < wakeAtRef.current) {
+      return;
+    }
+    wakeAtRef.current = 0;
+    if (focusedTrainNumber && trains.length > 0 && !trains.some((train) => train.trainNumber === focusedTrainNumber)) {
+      pushToast(t.toastTrainGone(focusedTrainNumber), `gone:${focusedTrainNumber}`, 60_000);
+      setDockLeaving(true);
+      setFocusedTrainNumber(null);
+      setFollowing(false);
+    }
+  }, [feedFetchedAt, trains, focusedTrainNumber, pushToast, t]);
   // Following a train that left the feed (journey over): stop and say so.
   useEffect(() => {
-    if (!following || !focusedTrainNumber || loading || trains.length === 0) {
+    // just back on the page: the check above decides, once the fresh list is in
+    if (!following || !focusedTrainNumber || loading || trains.length === 0 || wakeAtRef.current) {
       return;
     }
     if (!trains.some((train) => train.trainNumber === focusedTrainNumber)) {
@@ -1453,27 +1493,43 @@ const App: React.FC = () => {
   const handleOsmStatusChange = useCallback((_status: { tilesLoaded: number }) => {}, []);
   // Stable callbacks: MapScene is memoised and inline arrows made it re-render with the app.
   const handleFollowBreak = useCallback(() => setFollowing(false), []);
+  // The train a notice is about, as its pill (label and colour as on the map).
+  const trainsNowRef = useRef(trains);
+  trainsNowRef.current = trains;
+  const themeNowRef = useRef(theme);
+  themeNowRef.current = theme;
+  const toastPillFor = useCallback((trainNumber: string): ToastPill | undefined => {
+    const train = trainsNowRef.current.find((item) => item.trainNumber === trainNumber);
+    if (!train) {
+      return undefined;
+    }
+    return {
+      label: trainLabel(train),
+      color: vehicleInk(train.color, themeNowRef.current) || getDelayColor(train.delayMinutes ?? 0),
+    };
+  }, []);
   const handleFollowCorrection = useCallback(
     ({ train, meters }: { train: string; meters: number }) => {
       pushToast(
         t.toastPositionCorrected((Math.abs(meters) / 1000).toFixed(1).replace('.', locale === 'en' ? '.' : ','), meters < 0),
         `correct:${train}`,
-        25_000
+        25_000,
+        toastPillFor(train)
       );
     },
-    [locale, pushToast, t]
+    [locale, pushToast, t, toastPillFor]
   );
   const handleDelayHold = useCallback(
     ({ train, delayMinutes }: { train: string; delayMinutes: number }) => {
-      pushToast(t.toastDelayHold(delayMinutes), `delayhold:${train}:${delayMinutes}`, 60_000);
+      pushToast(t.toastDelayHold(delayMinutes), `delayhold:${train}:${delayMinutes}`, 60_000, toastPillFor(train));
     },
-    [pushToast, t]
+    [pushToast, t, toastPillFor]
   );
   const handlePositionUpdating = useCallback(
     ({ train }: { train: string; meters: number }) => {
-      pushToast(t.toastPositionUpdating, `updating:${train}`, 25_000);
+      pushToast(t.toastPositionUpdating, `updating:${train}`, 25_000, toastPillFor(train));
     },
-    [pushToast, t]
+    [pushToast, t, toastPillFor]
   );
   const panelOpen = Boolean(focusedTrain || focusedStation || aboutOpen || alertsOpen);
   const leaveSnapshotRef = useRef<{
@@ -1702,6 +1758,36 @@ const App: React.FC = () => {
       )}
     </span>
   ) : null;
+  // On a phone with a train open the notices sit just above its floating buttons; else in the top row.
+  const toastsInDock = isMobile && Boolean(followButton);
+  const toastList =
+    toasts.length > 0 ? (
+        <div className="toasts" role="status" aria-live="polite">
+          {toasts.map((toast) => (
+            <p className="toast" key={toast.id}>
+              {/* the train's pill when the notice is about one, else a small badge; both pop in */}
+              {toast.pill ? (
+                <span
+                  className="toast__pill"
+                  style={
+                    { '--accent': toast.pill.color, '--accent-ink': contrastInk(toast.pill.color) } as React.CSSProperties
+                  }
+                >
+                  {toast.pill.label}
+                </span>
+              ) : (
+                <span className="toast__icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                    <path d="M7 6.2v3.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                    <circle cx="7" cy="4.1" r="0.95" fill="currentColor" />
+                  </svg>
+                </span>
+              )}
+              <span className="toast__text">{toast.text}</span>
+            </p>
+          ))}
+        </div>
+    ) : null;
   const stopsHaveDelay = displayStops.some((stop) => stopTimesView(stop).actual != null);
   const properTrainName = isProperTrainName(displayTrain?.trainName)
     ? displayTrain?.trainName?.trim() ?? ''
@@ -2133,15 +2219,7 @@ const App: React.FC = () => {
           regionMeta: { sk: t.regionSkMeta, pid: t.regionPidMeta, jmk: t.regionJmkMeta },
         }}
       />
-      {toasts.length > 0 && (
-        <div className="toasts" role="status" aria-live="polite">
-          {toasts.map((toast) => (
-            <p className="toast" key={toast.id}>
-              {toast.text}
-            </p>
-          ))}
-        </div>
-      )}
+      {!toastsInDock && toastList}
       {statusKind === 'error' && !panelOpen && (
         <p className="shell__toast">{statusMessage}</p>
       )}
@@ -2193,7 +2271,12 @@ const App: React.FC = () => {
                 onToggle={() => setMobileDockExpanded(!mobileSheetOpen)}
               />
             )}
-            {isMobile && followButton && <div className="dock__follow-float">{followButton}</div>}
+            {isMobile && followButton && (
+              <div className="dock__follow-float">
+                {toastList}
+                {followButton}
+              </div>
+            )}
             <div className="dock__sheet-main">
               {!isMobile && (
                 <DockPanelControls

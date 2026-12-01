@@ -4,7 +4,7 @@ import { aheadKinds, classifyStops, isNonStopName, normalizeStationName, parseTr
 // @ts-expect-error plain ESM module from the proxy, no type declarations
 import { withForeignStops } from '../../proxy/foreignStops.mjs';
 import { indexJourneyRows } from '../data/trainService';
-import { alongAtTime, buildJourney, estimatedDelayProfile, JourneyAnimator } from '../data/journeyService';
+import { alongAtTime, buildJourney, estimatedDelayProfile, estimatedJourney, JourneyAnimator } from '../data/journeyService';
 import { encodePolyline } from '../data/routeService';
 
 type Row = {
@@ -96,19 +96,19 @@ describe('buildJourney stop dwell', () => {
         [9000, t0 + 540, null, 3, 1],
       ],
     })!;
-    // A departure leaves 5 s into its minute, an arrival at the start of it; a halt with
+    // A departure leaves 10 s into its minute, an arrival at the start of it; a halt with
     // only a departure time arrived 50 s before it.
-    expect(journey.stops[0].dep).toBe(t0 + 5);
-    expect(journey.stops[1].arr).toBe(t0 + 135);
-    expect(journey.stops[1].dep).toBe(t0 + 185);
+    expect(journey.stops[0].dep).toBe(t0 + 10);
+    expect(journey.stops[1].arr).toBe(t0 + 140);
+    expect(journey.stops[1].dep).toBe(t0 + 190);
     expect(journey.stops[2].dep - journey.stops[2].arr).toBe(0);
-    expect(alongAtTime(journey, t0 + 140)).toBe(3000);
-    expect(alongAtTime(journey, t0 + 184)).toBe(3000);
-    expect(alongAtTime(journey, t0 + 190)).toBeGreaterThan(3000);
+    expect(alongAtTime(journey, t0 + 145)).toBe(3000);
+    expect(alongAtTime(journey, t0 + 189)).toBe(3000);
+    expect(alongAtTime(journey, t0 + 195)).toBeGreaterThan(3000);
     // The passing point is one run with the halt-to-terminus leg: no stand there.
     expect(journey.runs).toEqual([
-      [t0 + 5, t0 + 135],
-      [t0 + 185, t0 + 540],
+      [t0 + 10, t0 + 140],
+      [t0 + 190, t0 + 540],
     ]);
   });
 
@@ -123,18 +123,18 @@ describe('buildJourney stop dwell', () => {
         [6000, t0 + 600, null, 1, 1],
       ],
     })!;
-    const start = t0 + 5;
+    const start = t0 + 10;
     const at = (s: number) => alongAtTime(journey, start + s)!;
-    // Leaves 5 s into its minute, arrives at the start of its own (595 s later).
+    // Leaves 10 s into its minute, arrives at the start of its own (590 s later).
     expect(at(0)).toBe(0);
-    expect(at(595)).toBe(6000);
+    expect(at(590)).toBe(6000);
     // First 10 s cover far less than a steady pace would (100 m).
     expect(at(10)).toBeLessThan(15);
     // Speed builds up: each 10 s covers more than the last, until cruising.
     expect(at(20) - at(10)).toBeGreaterThan(at(10) - at(0));
     expect(at(40) - at(30)).toBeGreaterThan(at(20) - at(10));
     // Symmetric braking.
-    expect(6000 - at(585)).toBeCloseTo(at(10), 5);
+    expect(6000 - at(580)).toBeCloseTo(at(10), 5);
   });
 });
 
@@ -161,17 +161,34 @@ describe('JourneyAnimator glitches', () => {
     animator.update([{ trainNumber: '7', delayMinutes, rosterOrderCurrentStation: 0, departureConfirmed }]);
     return animator;
   };
-  // The first departure is 5 s into its minute.
-  const departure = (t0 + 5) * 1000;
+  // The first departure is 10 s into its minute.
+  const departure = (t0 + 10) * 1000;
 
   afterEach(() => vi.useRealTimers());
 
-  it('does not hold a train ZSR still lists as waiting: it leaves on time like any other', () => {
+  it('does not hold a train ZSR still lists as waiting on its way: it leaves on time like any other', () => {
+    // At a station along the way (R 10720 at Leopoldov), not its first one (held, see below).
+    const via = {
+      ...raw,
+      sig: 'via',
+      at: [0, 25000, 50000] as Array<number | null>,
+      stops: [
+        [0, null, t0 - 1800, 0, 1],
+        [25000, t0 - 60, t0, 1, 1],
+        [50000, t0 + 1800, null, 2, 1],
+      ] as Array<[number, number | null, number | null, number, number?]>,
+    };
+    const at = (departureConfirmed: boolean) => {
+      const animator = new JourneyAnimator();
+      animator.setJourneys(new Map([['7', buildJourney(via)!]]));
+      animator.update([{ trainNumber: '7', delayMinutes: 0, rosterOrderCurrentStation: 1, departureConfirmed }]);
+      return animator;
+    };
     vi.useFakeTimers();
     vi.setSystemTime(departure);
-    const waiting = make(false);
-    const left = make(true);
-    expect(waiting.target('7', departure + 60_000)).toBeGreaterThan(100);
+    const waiting = at(false);
+    const left = at(true);
+    expect(waiting.target('7', departure + 60_000)).toBeGreaterThan(25100);
     expect(waiting.target('7', departure + 60_000)).toBe(left.target('7', departure + 60_000));
   });
 
@@ -275,10 +292,41 @@ describe('JourneyAnimator follows ZSR estimates ahead', () => {
 
   it('reads the delay at every point ahead', () => {
     expect(estimatedDelayProfile(rows)).toEqual([
-      { index: 0, delay: 720 },
-      { index: 1, delay: 840 },
-      { index: 2, delay: 960 },
+      { index: 0, arr: 720, dep: 720 },
+      { index: 1, arr: 840, dep: 840 },
+      { index: 2, arr: 960, dep: 960 },
     ]);
+  });
+
+  it('reaches a station at its estimated arrival when the stand there makes up time', () => {
+    // R 1814 at Lužianky: planned 17:58/18:01, estimated 18:05/18:06 (in 7 min late, out 5 min late).
+    const stand = {
+      ...raw,
+      sig: 'stand',
+      stops: [
+        [0, null, t0, 0, 1],
+        [20000, t0 + 1200, t0 + 1380, 1, 1],
+        [40000, t0 + 2400, null, 2, 1],
+      ] as Array<[number, number | null, number | null, number, number?]>,
+    };
+    vi.useFakeTimers();
+    vi.setSystemTime(t0 * 1000);
+    const animator = new JourneyAnimator();
+    animator.setJourneys(new Map([['5', buildJourney(stand)!]]));
+    animator.setEstimate('5', 420);
+    animator.update([{ trainNumber: '5', delayMinutes: 7, rosterOrderCurrentStation: 0, departureConfirmed: true }]);
+    animator.setEstimateProfile('5', [
+      { index: 0, arr: 420, dep: 420 },
+      { index: 1, arr: 420, dep: 300 },
+      { index: 2, arr: 300, dep: 300 },
+    ]);
+    const arrives = t0 + 1200 + 420;
+    const leaves = t0 + 1380 + 300;
+    // not there a minute before its estimated arrival, there just after it, gone just after it leaves
+    expect(animator.target('5', (arrives - 60) * 1000)!).toBeLessThan(20000);
+    expect(animator.target('5', (arrives + 5) * 1000)).toBe(20000);
+    expect(animator.target('5', (leaves - 5) * 1000)).toBe(20000);
+    expect(animator.target('5', (leaves + 30) * 1000)!).toBeGreaterThan(20000);
   });
 
   it('reaches each point at its estimated time, not the last report plus a fixed delay', () => {
@@ -310,10 +358,11 @@ describe('a station is not left before the estimated departure', () => {
       { lat: 48.5, lng: 17.0 },
     ]),
     ok: true,
-    at: [0, 20000] as Array<number | null>,
+    at: [0, 20000, 40000] as Array<number | null>,
     stops: [
-      [0, t0 - 60, t0, 0, 1],
-      [20000, t0 + 1200, null, 1, 1],
+      [0, null, t0 - 1200, 0, 1],
+      [20000, t0 - 60, t0, 1, 1],
+      [40000, t0 + 1200, null, 2, 1],
     ] as Array<[number, number | null, number | null, number, number?]>,
   };
 
@@ -325,10 +374,83 @@ describe('a station is not left before the estimated departure', () => {
     const animator = new JourneyAnimator();
     animator.setJourneys(new Map([['6', buildJourney(raw)!]]));
     animator.setEstimate('6', 35 * 60);
-    animator.update([{ trainNumber: '6', delayMinutes: 34, rosterOrderCurrentStation: 0, departureConfirmed: false }]);
+    animator.update([{ trainNumber: '6', delayMinutes: 34, rosterOrderCurrentStation: 1, departureConfirmed: false }]);
     const departs = t0 + 35 * 60;
-    expect(animator.target('6', (departs - 20) * 1000)).toBe(0);
-    expect(animator.target('6', (departs + 30) * 1000)!).toBeGreaterThan(0);
+    expect(animator.target('6', (departs - 20) * 1000)).toBe(20000);
+    expect(animator.target('6', (departs + 30) * 1000)!).toBeGreaterThan(20000);
+  });
+});
+
+describe('a train leaves its first station at the estimated minute', () => {
+  // R 10729: planned out of Bratislava 17:45, ZSR estimated 17:55: drawn leaving at 17:55:10.
+  const t0 = 1_800_000_000;
+  const raw = {
+    n: '8',
+    sig: 'o',
+    line: encodePolyline([
+      { lat: 48.0, lng: 17.0 },
+      { lat: 48.5, lng: 17.0 },
+    ]),
+    ok: true,
+    at: [0, 20000] as Array<number | null>,
+    stops: [
+      [0, null, t0, 0, 1],
+      [20000, t0 + 1200, null, 1, 1],
+    ] as Array<[number, number | null, number | null, number, number?]>,
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it('stands until 10 s into the estimated minute, then leaves (not waiting for ZSR to confirm)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(t0 * 1000);
+    const animator = new JourneyAnimator();
+    animator.setJourneys(new Map([['8', buildJourney(raw)!]]));
+    animator.setEstimate('8', 10 * 60);
+    animator.update([{ trainNumber: '8', delayMinutes: 5, rosterOrderCurrentStation: 0, departureConfirmed: false }]);
+    const minute = t0 + 10 * 60;
+    expect(animator.target('8', (minute + 5) * 1000)).toBe(0);
+    expect(animator.target('8', (minute + 20) * 1000)!).toBeGreaterThan(0);
+  });
+});
+
+describe('past the last ZSR estimate the train runs 10% quicker than its timetable', () => {
+  // Leaves its first station 30 min late (estimate); the next stop, planned 20 min on, has no estimate yet.
+  const t0 = 1_800_000_000;
+  const raw = {
+    n: '4',
+    sig: 'c',
+    line: encodePolyline([
+      { lat: 48.0, lng: 17.0 },
+      { lat: 48.5, lng: 17.0 },
+    ]),
+    ok: true,
+    at: [0, 20000, 40000] as Array<number | null>,
+    stops: [
+      [0, null, t0, 0, 1],
+      [20000, t0 + 1200, t0 + 1320, 1, 1],
+      [40000, t0 + 2400, null, 2, 1],
+    ] as Array<[number, number | null, number | null, number, number?]>,
+  };
+
+  it('arrives after 90% of the planned run and keeps the planned stand', () => {
+    const journey = estimatedJourney(buildJourney(raw)!, [{ index: 0, arr: 1800, dep: 1800 }])!;
+    const leaves = journey.stops[0].dep;
+    expect(leaves).toBe(t0 + 10 + 1800);
+    const plannedRun = 1200 - 10;
+    expect(journey.stops[1].arr).toBeCloseTo(leaves + plannedRun * 0.9, 5);
+    expect(journey.stops[1].dep - journey.stops[1].arr).toBe(1320 + 10 - 1200);
+    // later runs catch up too, but never ahead of the timetable
+    expect(journey.stops[2].arr).toBeLessThan(t0 + 2400 + 1800);
+    expect(journey.stops[2].arr).toBeGreaterThanOrEqual(t0 + 2400);
+  });
+
+  it('uses the ZSR estimate once there is one', () => {
+    const journey = estimatedJourney(buildJourney(raw)!, [
+      { index: 0, arr: 1800, dep: 1800 },
+      { index: 1, arr: 1860, dep: 1860 },
+    ])!;
+    expect(journey.stops[1].arr).toBe(t0 + 1200 + 1860);
   });
 });
 

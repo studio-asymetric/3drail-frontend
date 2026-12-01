@@ -83,7 +83,6 @@ import {
 import { copyFor, type AppLocale } from '../i18n';
 import {
   EMPTY_COLLECTION,
-  pathsToLineCollection,
   classifyDisplayRails,
   mergeNearbyStations,
   pointsToCollection,
@@ -316,6 +315,60 @@ type TrainPillPoint = {
 
 /** Zoom from which timetable-driven trains move smoothly (below it they update every few seconds). */
 const JOURNEY_SMOOTH_ZOOM = 9;
+/**
+ * The open train's route behind it is drawn hollow: an outline in the train's own colour around a
+ * core of the map's background (so the colour never changes and keeps its contrast). Replacement-
+ * bus stretches behind it become hollow dashes the same way.
+ */
+const ROUTE_HOLE: Record<MapTheme, string> = { dark: '#292929', light: '#ebebeb' };
+/** Outer width of the hollow line and of its core (px); the walls are what is left on each side. */
+const ROUTE_HOLLOW_WIDTH = 5;
+const ROUTE_HOLE_WIDTH = 2.2;
+/** Replacement-bus dashes, in multiples of the line width (MapLibre's unit). */
+const BUS_DASH: [number, number] = [1.1, 1.3];
+/** Farther than this (m) from its route the train is not on it: the route is not split. */
+const ROUTE_SPLIT_MAX_OFF_METERS = 1500;
+
+/**
+ * The route cut where the train is: the paths it has run and the paths ahead of it. The paths
+ * run in the train's direction; the cut is the point of the route nearest to the train.
+ */
+function splitRouteAt(
+  paths: Coordinate[][],
+  at: { lat: number; lng: number }
+): { behind: Coordinate[][]; ahead: Coordinate[][]; point: Coordinate } | null {
+  const kx = 111_320 * Math.cos((at.lat * Math.PI) / 180);
+  const ky = 110_540;
+  let best = { d: Infinity, path: -1, seg: -1, t: 0 };
+  paths.forEach((path, pi) => {
+    for (let si = 0; si < path.length - 1; si += 1) {
+      const ax = (path[si].lng - at.lng) * kx;
+      const ay = (path[si].lat - at.lat) * ky;
+      const bx = (path[si + 1].lng - at.lng) * kx;
+      const by = (path[si + 1].lat - at.lat) * ky;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      const d = Math.hypot(ax + dx * t, ay + dy * t);
+      if (d < best.d) {
+        best = { d, path: pi, seg: si, t };
+      }
+    }
+  });
+  if (best.path < 0 || best.d > ROUTE_SPLIT_MAX_OFF_METERS) {
+    return null;
+  }
+  const path = paths[best.path];
+  const a = path[best.seg];
+  const b = path[best.seg + 1];
+  const point = { lat: a.lat + (b.lat - a.lat) * best.t, lng: a.lng + (b.lng - a.lng) * best.t, sequence: 0 };
+  return {
+    behind: [...paths.slice(0, best.path), [...path.slice(0, best.seg + 1), point]],
+    ahead: [[point, ...path.slice(best.seg + 1)], ...paths.slice(best.path + 1)],
+    point,
+  };
+}
 /** Longest the loading card waits for the train timetables before showing the map anyway. */
 const JOURNEYS_WAIT_MS = 12_000;
 /** A delay rise this big (s) on the open train is worth a notice if it stops the pill… */
@@ -394,13 +447,20 @@ function createTrainEntry(): TrainMarkerEntry {
  * stay solid, bus stretches go to their own dashed layer. `cum` is the metres
  * along the line at each vertex of `path`.
  */
+type RoutePiece = { path: Coordinate[]; behind: boolean };
+
+/**
+ * The route split into rail and replacement-bus stretches (`ranges`, metres along), each also cut
+ * where the train is (`cut`, metres along; -1: nowhere) into the part it has run and the part ahead.
+ */
 function splitRouteAtBus(
   path: Coordinate[],
   cum: ArrayLike<number>,
-  ranges: Array<[number, number]>
-): { solid: Coordinate[][]; bus: Coordinate[][] } {
-  if (ranges.length === 0 || path.length !== cum.length || path.length < 2) {
-    return { solid: [path], bus: [] };
+  ranges: Array<[number, number]>,
+  cut = -1
+): { solid: RoutePiece[]; bus: RoutePiece[] } {
+  if (path.length !== cum.length || path.length < 2) {
+    return { solid: [{ path, behind: false }], bus: [] };
   }
   const total = cum[cum.length - 1];
   const pointAt = (along: number): Coordinate => {
@@ -432,8 +492,15 @@ function splitRouteAtBus(
     points.push(pointAt(to));
     return points.map((point, index) => ({ ...point, sequence: index + 1 }));
   };
-  const solid: Coordinate[][] = [];
-  const bus: Coordinate[][] = [];
+  const solid: RoutePiece[] = [];
+  const bus: RoutePiece[] = [];
+  const add = (list: RoutePiece[], from: number, to: number) => {
+    if (cut > from + 1 && cut < to - 1) {
+      list.push({ path: slice(from, cut), behind: true }, { path: slice(cut, to), behind: false });
+    } else {
+      list.push({ path: slice(from, to), behind: cut >= 0 && to <= cut + 1 });
+    }
+  };
   let cursor = 0;
   [...ranges]
     .sort((a, b) => a[0] - b[0])
@@ -441,15 +508,15 @@ function splitRouteAtBus(
       const start = Math.max(cursor, Math.min(from, total));
       const end = Math.min(total, Math.max(to, start));
       if (start - cursor > 1) {
-        solid.push(slice(cursor, start));
+        add(solid, cursor, start);
       }
       if (end - start > 1) {
-        bus.push(slice(start, end));
+        add(bus, start, end);
       }
       cursor = end;
     });
   if (total - cursor > 1) {
-    solid.push(slice(cursor, total));
+    add(solid, cursor, total);
   }
   return { solid, bus };
 }
@@ -797,6 +864,15 @@ function applyStationSelection(
 /** The basemap style's text layers; the rails we add would otherwise be drawn over them. */
 const BASEMAP_LABEL_LAYERS = ['label_water', 'label_place_names'];
 
+/** The open train's route layers, bottom to top. */
+const HIGHLIGHT_LAYERS = [
+  'rails-highlight',
+  'rails-highlight-hole',
+  'rails-highlight-bus-gap',
+  'rails-highlight-bus',
+  'rails-highlight-bus-hole',
+];
+
 function placeRailsHighlightAboveTracks(map: MapLibreMap) {
   if (!map.getLayer('rails-highlight')) {
     return;
@@ -805,8 +881,7 @@ function placeRailsHighlightAboveTracks(map: MapLibreMap) {
   if (!layers?.length) {
     return;
   }
-  const isHighlight = (id: string) =>
-    id === 'rails-highlight' || id === 'rails-highlight-bus-gap' || id === 'rails-highlight-bus';
+  const isHighlight = (id: string) => HIGHLIGHT_LAYERS.includes(id);
   let beforeId: string | undefined;
   for (const layer of layers) {
     if (isHighlight(layer.id)) {
@@ -818,12 +893,10 @@ function placeRailsHighlightAboveTracks(map: MapLibreMap) {
     }
   }
   try {
-    map.moveLayer('rails-highlight', beforeId);
-    if (map.getLayer('rails-highlight-bus-gap')) {
-      map.moveLayer('rails-highlight-bus-gap', beforeId);
-    }
-    if (map.getLayer('rails-highlight-bus')) {
-      map.moveLayer('rails-highlight-bus', beforeId);
+    for (const id of HIGHLIGHT_LAYERS) {
+      if (map.getLayer(id)) {
+        map.moveLayer(id, beforeId);
+      }
     }
     // Place and water names read on top of every rail line, the highlighted route included.
     for (const id of BASEMAP_LABEL_LAYERS) {
@@ -1347,8 +1420,20 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': ['coalesce', ['get', 'color'], '#ffffff'],
-      'line-width': HIGHLIGHT_LINE_WIDTH,
+      // the stretch already run is the hollow line (wider, its core drawn by the layer below)
+      'line-width': ['case', ['==', ['get', 'behind'], true], ROUTE_HOLLOW_WIDTH, HIGHLIGHT_LINE_WIDTH],
       'line-opacity': 0.95,
+    },
+  });
+  upsertLayer({
+    id: 'rails-highlight-hole',
+    type: 'line',
+    source: 'rails-highlight',
+    filter: ['==', ['get', 'behind'], true],
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['coalesce', ['get', 'hole'], '#292929'],
+      'line-width': ROUTE_HOLE_WIDTH,
     },
   });
   // Replacement-bus stretches of the highlighted route: dashed, same colour, with white
@@ -1359,8 +1444,9 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     source: 'rails-highlight-bus',
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: {
-      'line-color': '#ffffff',
-      'line-width': HIGHLIGHT_LINE_WIDTH,
+      // white between the dashes ahead; behind the train, the map's own colour (hollow)
+      'line-color': ['case', ['==', ['get', 'behind'], true], ['coalesce', ['get', 'hole'], '#292929'], '#ffffff'],
+      'line-width': ['case', ['==', ['get', 'behind'], true], ROUTE_HOLLOW_WIDTH, HIGHLIGHT_LINE_WIDTH],
       'line-opacity': 0.95,
     },
   });
@@ -1371,9 +1457,23 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: {
       'line-color': ['coalesce', ['get', 'color'], '#ffffff'],
-      'line-width': HIGHLIGHT_LINE_WIDTH,
+      'line-width': ['case', ['==', ['get', 'behind'], true], ROUTE_HOLLOW_WIDTH, HIGHLIGHT_LINE_WIDTH],
       'line-opacity': 0.95,
-      'line-dasharray': [1.1, 1.3],
+      'line-dasharray': BUS_DASH,
+    },
+  });
+  // Behind the train each bus dash is hollow too: a core of the map's colour, its dashes scaled
+  // so they fall exactly on the coloured ones (the dash unit is the line's own width).
+  upsertLayer({
+    id: 'rails-highlight-bus-hole',
+    type: 'line',
+    source: 'rails-highlight-bus',
+    filter: ['==', ['get', 'behind'], true],
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: {
+      'line-color': ['coalesce', ['get', 'hole'], '#292929'],
+      'line-width': ROUTE_HOLE_WIDTH,
+      'line-dasharray': BUS_DASH.map((part) => (part * ROUTE_HOLLOW_WIDTH) / ROUTE_HOLE_WIDTH),
     },
   });
   placeRailsHighlightAboveTracks(map);
@@ -1484,6 +1584,13 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
   const focusedStationIdRef = useRef(focusedStationId);
   focusedStationIdRef.current = focusedStationId;
   const trainsRef = useRef(trains);
+  /** The open train's highlighted route and where it was last cut at the train (see splitRouteAt). */
+  const routeSplitRef = useRef<{
+    routed: Coordinate[][];
+    line: { path: Coordinate[]; cum: ArrayLike<number>; bus: Array<[number, number]> } | null;
+    color: string;
+    cut: { lat: number; lng: number } | null;
+  } | null>(null);
   trainsRef.current = trains;
   const selectedStationRef = useRef<string | null>(null);
   const trainPointsRef = useRef<TrainPillPoint[]>([]);
@@ -3043,27 +3150,84 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     if (!mapReadyRef.current || !map) {
       return;
     }
-    let routed = (networkRoute ?? []).filter((path) => path.length > 1);
-    let busPaths: Coordinate[][] = [];
+    const routed = (networkRoute ?? []).filter((path) => path.length > 1);
     const stored = focusedTrainNumber ? journeyAnimatorRef.current.journey(focusedTrainNumber) : undefined;
-    if (stored && stored.bus.length > 0 && routed.length === 1) {
-      const split = splitRouteAtBus(routed[0], stored.cum, stored.bus);
-      routed = split.solid.filter((path) => path.length > 1);
-      busPaths = split.bus;
-    }
+    // The route is the train's own journey line: cut it (and its bus stretches) by metres along.
+    const line =
+      stored && routed.length === 1 && routed[0].length === stored.cum.length
+        ? { path: routed[0], cum: stored.cum, bus: stored.bus }
+        : null;
     const color =
       vehicleInk(trains.find((train) => train.trainNumber === focusedTrainNumber)?.color, themeRef.current) ?? '#ffffff';
-    const painted = (paths: Coordinate[][]) => {
-      const collection = paths.length > 0 ? pathsToLineCollection(paths) : EMPTY_COLLECTION;
-      collection.features.forEach((feature) => {
-        feature.properties = { ...(feature.properties ?? {}), color };
-      });
-      return collection;
-    };
-    setSourceData(map, 'rails-highlight', painted(routed));
-    setSourceData(map, 'rails-highlight-bus', painted(busPaths));
+    routeSplitRef.current = { routed, line, color, cut: null };
+    paintRouteSplitRef.current(true);
     placeRailsHighlightAboveTracks(map);
   }, [networkRoute, focusedTrainNumber, trains, terrainLoaded, overlayEpoch, journeysVersion, theme]);
+
+  // The highlighted route, faded behind the train: cut again as the pill moves on.
+  const paintRouteSplitRef = useRef<(force: boolean) => void>(() => undefined);
+  paintRouteSplitRef.current = (force: boolean) => {
+    const map = mapRef.current;
+    const data = routeSplitRef.current;
+    if (!map || !data) {
+      return;
+    }
+    const id = focusedTrainRef.current;
+    const modelled = id ? journeyAnimatorRef.current.peek(id) : null;
+    const at = modelled ?? (id ? trainsRef.current.find((train) => train.trainNumber === id)?.position ?? null : null);
+    let rail: RoutePiece[];
+    let bus: RoutePiece[] = [];
+    let cutAt: { lat: number; lng: number } | null = null;
+    if (data.line) {
+      // metres along the train's own line: exact, and the bus stretches are cut the same way
+      const pieces = splitRouteAtBus(data.line.path, data.line.cum, data.line.bus, modelled ? modelled.along : -1);
+      rail = pieces.solid;
+      bus = pieces.bus;
+      cutAt = modelled ? { lat: modelled.lat, lng: modelled.lng } : null;
+    } else {
+      const split = at && data.routed.length > 0 ? splitRouteAt(data.routed, at) : null;
+      rail = split
+        ? [
+            ...split.behind.map((path) => ({ path, behind: true })),
+            ...split.ahead.map((path) => ({ path, behind: false })),
+          ]
+        : data.routed.map((path) => ({ path, behind: false }));
+      cutAt = split ? { lat: split.point.lat, lng: split.point.lng } : null;
+    }
+    if (!force && cutAt && data.cut) {
+      // redraw only once the cut has moved a visible amount (a couple of pixels)
+      const cos = Math.cos((cutAt.lat * Math.PI) / 180);
+      const metersPerPx = (40_075_016 * cos) / (512 * 2 ** map.getZoom());
+      const moved = Math.hypot((cutAt.lat - data.cut.lat) * 110_540, (cutAt.lng - data.cut.lng) * 111_320 * cos);
+      if (moved < metersPerPx * 2) {
+        return;
+      }
+    } else if (!force && !cutAt && !data.cut) {
+      return;
+    }
+    data.cut = cutAt;
+    const hole = ROUTE_HOLE[themeRef.current];
+    const collection = (pieces: RoutePiece[]) =>
+      ({
+        type: 'FeatureCollection',
+        features: pieces
+          .filter((piece) => piece.path.length > 1)
+          .map((piece) => ({
+            type: 'Feature' as const,
+            properties: { color: data.color, behind: piece.behind, hole },
+            geometry: { type: 'LineString' as const, coordinates: piece.path.map((c) => [c.lng, c.lat]) },
+          })),
+      }) as FeatureCollection;
+    setSourceData(map, 'rails-highlight', collection(rail));
+    setSourceData(map, 'rails-highlight-bus', collection(bus));
+  };
+  useEffect(() => {
+    if (!focusedTrainNumber) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => paintRouteSplitRef.current(false), 1000);
+    return () => window.clearInterval(timer);
+  }, [focusedTrainNumber]);
 
   const lastFlownTrainRef = useRef<string | null>(null);
   useEffect(() => {
