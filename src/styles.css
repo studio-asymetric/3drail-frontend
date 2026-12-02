@@ -564,13 +564,14 @@ body,
 }
 
 @keyframes dock-out {
+  /* --dismiss-y: how far a pulled-down sheet already slid; it fades from there, not from its place */
   from {
     opacity: 1;
-    transform: none;
+    transform: translateY(var(--dismiss-y, 0px));
   }
   to {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(calc(var(--dismiss-y, 0px) + 8px));
   }
 }
 
@@ -1768,6 +1769,56 @@ body,
 
 .dock__stops.has-delay .dock__stop-times {
   grid-template-columns: 4.6ch 4.6ch;
+}
+
+/* Arrival – departure on one line, the departure strong; the plan small and struck above it when
+   the train runs late. Only the times line is in the flow, so it stays on the row's middle, level
+   with the station name and its stud on the timeline; the plan hangs above it. */
+.dock__stops .dock__stop-times {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.dock__stop-plan {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 3px);
+  line-height: 1;
+  color: var(--ui-passed);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ui-passed) 60%, transparent);
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+.dock__stop-when {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.dock__stops .dock__stop-arr {
+  font-weight: 400;
+  opacity: 0.72;
+}
+
+.dock__stops .dock__stop-dep {
+  font-weight: 560;
+}
+
+.dock__stop-dash {
+  opacity: 0.45;
+}
+
+/* Late times ahead of the train in the train's own colour (the stops it has left stay dimmed). */
+.dock__stops li:not(.is-passed) .dock__stop-when .is-late {
+  color: var(--accent);
 }
 
 .dock__stops time.dock__stop-planned.is-late,

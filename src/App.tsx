@@ -254,6 +254,37 @@ function stopTimesView(stop: JourneyStop): {
   return { planned, actual: late ? actual : null, delayMinutes: late ? delayMinutes : 0 };
 }
 
+/**
+ * A stop's arrival and departure as the list shows them: expected times ("08:57 – 08:58", one time
+ * when both fall in the same minute or there is only one), and the planned ones when it runs late.
+ */
+function stopTimesRange(stop: JourneyStop): {
+  arrival: string;
+  departure: string;
+  arrivalLate: boolean;
+  departureLate: boolean;
+  planned: string | null;
+} {
+  const plannedArrival = clockFace(stop.scheduledArrival || '');
+  const plannedDeparture = clockFace(stop.scheduledDeparture || '');
+  const arrival = stop.arrival ? clockFace(stop.arrival) : plannedArrival;
+  const departure = stop.departure ? clockFace(stop.departure) : plannedDeparture;
+  const arrivalLate = Boolean(stop.arrival && stop.scheduledArrival && delayDeltaMinutes(stop.scheduledArrival, stop.arrival) > 0);
+  const departureLate = Boolean(
+    stop.departure && stop.scheduledDeparture && delayDeltaMinutes(stop.scheduledDeparture, stop.departure) > 0
+  );
+  const range = (from: string, to: string) => (from && to && from !== to ? `${from} – ${to}` : to || from);
+  // one time: the same minute, the first stop (no arrival) or the last (no departure)
+  const single = !arrival || !departure || arrival === departure;
+  return {
+    arrival: single ? '' : arrival,
+    departure: departure || arrival,
+    arrivalLate,
+    departureLate: departure ? departureLate : arrivalLate,
+    planned: arrivalLate || departureLate ? range(plannedArrival, plannedDeparture) || null : null,
+  };
+}
+
 function BusIcon() {
   return (
     <svg className="dock__bus-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -1637,10 +1668,13 @@ const App: React.FC = () => {
   );
 
   const mobileSheetEnabled = isMobile && showDock;
+  // Pulling a train's or station's sheet down past its small size closes it, like the close button.
+  // (About and Mimoriadnosti have no small size: shrinking them already closes them.)
   const mobileSheet = useMobileDockSheet(
     mobileSheetEnabled,
     mobileDockExpanded,
-    handleSheetExpandedChange
+    handleSheetExpandedChange,
+    textPanelOpen ? undefined : handleClearFocus
   );
   const mobileSheetOpen =
     mobileSheetEnabled &&
@@ -2396,18 +2430,24 @@ const App: React.FC = () => {
                         : index - 1 === railProgress.from
                           ? railProgress.fraction
                           : 0;
-                  const { planned, actual } = stopTimesView(stop);
+                  const when = stopTimesRange(stop);
                   const isBusLeg = Boolean(stop.bus && displayStops[index - 1]?.bus);
+                  // Arrival – departure on one line (departure strong); the plan small and struck
+                  // above it when the train runs late.
                   const times = (
                     <span className="dock__stop-times">
-                      <time className={`dock__stop-planned${actual ? ' is-late' : ''}`}>
-                        {planned}
-                      </time>
-                      {actual ? (
-                        <time className="dock__stop-actual">{actual}</time>
-                      ) : (
-                        <span className="dock__stop-actual" aria-hidden="true" />
-                      )}
+                      {when.planned && <span className="dock__stop-plan">{when.planned}</span>}
+                      <span className="dock__stop-when">
+                        {when.arrival && (
+                          <>
+                            <time className={`dock__stop-arr${when.arrivalLate ? ' is-late' : ''}`}>{when.arrival}</time>
+                            <span className="dock__stop-dash" aria-hidden="true">
+                              –
+                            </span>
+                          </>
+                        )}
+                        <time className={`dock__stop-dep${when.departureLate ? ' is-late' : ''}`}>{when.departure}</time>
+                      </span>
                     </span>
                   );
                   const point = focusedStations[index] ?? coordFromDataset(stop.name, dataset);
