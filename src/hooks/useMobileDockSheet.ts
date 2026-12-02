@@ -10,6 +10,13 @@ import {
 
 const FLICK_CLOSE_VELOCITY = 0.42;
 const FLICK_OPEN_VELOCITY = -0.42;
+/** A flick down this fast (px/ms) from the open sheet closes it altogether, not just to small. */
+const FLICK_DISMISS_VELOCITY = 1.6;
+/** Pulled this far below the small sheet (px, or this share of its height) closes it. */
+const DISMISS_PULL_PX = 64;
+const DISMISS_PULL_SHARE = 0.4;
+/** How long the sheet takes to slide away when closed by a pull (ms). */
+const DISMISS_SLIDE_MS = 200;
 const LIST_TOP_EPSILON = 2;
 /**
  * Two timeline rows (40 px each) plus the list's own border (1), top padding (13) and the
@@ -42,7 +49,9 @@ type PointerGesture = DockListPointerHandoff;
 export function useMobileDockSheet(
   enabled: boolean,
   expanded: boolean,
-  onExpandedChange: (next: boolean) => void
+  onExpandedChange: (next: boolean) => void,
+  /** Pulling the sheet down past its small size closes it (deselects the train or station). */
+  onDismiss?: () => void
 ) {
   const dockRef = useRef<HTMLElement | null>(null);
   const metricsRef = useRef({ collapsed: 128, expanded: 480, travel: 352 });
@@ -70,6 +79,45 @@ export function useMobileDockSheet(
   const [listAtTop, setListAtTop] = useState(true);
   /** Bumped when the measured sheet heights change, so the height style is recomputed. */
   const [, setMetricsVersion] = useState(0);
+  /** How far (px) the sheet is pulled down below its small size, on the way to being closed. */
+  const [dismissPx, setDismissPx] = useState(0);
+  const dismissPxRef = useRef(0);
+  const dismissRafRef = useRef(0);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  // a sheet closed by a pull stays down there until the dock goes; the next one starts in place
+  useEffect(() => {
+    if (enabled) {
+      return;
+    }
+    window.cancelAnimationFrame(dismissRafRef.current);
+    dismissPxRef.current = 0;
+    setDismissPx(0);
+  }, [enabled]);
+  const applyDismiss = useCallback((px: number) => {
+    dismissPxRef.current = px;
+    setDismissPx(px);
+  }, []);
+  /** Slides the pulled sheet to `to` px, then runs `done`. */
+  const slideDismiss = useCallback(
+    (to: number, done?: () => void) => {
+      window.cancelAnimationFrame(dismissRafRef.current);
+      const from = dismissPxRef.current;
+      const start = performance.now();
+      const tick = (now: number) => {
+        const t = clamp((now - start) / DISMISS_SLIDE_MS, 0, 1);
+        applyDismiss(from + (to - from) * easeOutCubic(t));
+        if (t < 1) {
+          dismissRafRef.current = window.requestAnimationFrame(tick);
+          return;
+        }
+        dismissRafRef.current = 0;
+        done?.();
+      };
+      dismissRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [applyDismiss]
+  );
 
   const applyProgress = useCallback(
     (value: number) => {
@@ -244,6 +292,7 @@ export function useMobileDockSheet(
     return () => cancelSettle();
   }, [cancelSettle, enabled]);
 
+  const revealedForTouch = progress >= SHEET_CONTENT_REVEAL;
   const syncListAtTop = useCallback(() => {
     const viewport = listViewport();
     if (!viewport) {
@@ -327,7 +376,9 @@ export function useMobileDockSheet(
       dock.removeEventListener('touchend', onTouchEnd, { capture: true });
       dock.removeEventListener('touchcancel', onTouchEnd, { capture: true });
     };
-  }, [enabled, expanded, listViewport, syncListAtTop]);
+    // re-run once the content shows: a sheet that opens on its own (About) passes the reveal
+    // point without a change of `expanded`, and the pull-down handling was never installed
+  }, [enabled, expanded, revealedForTouch, listViewport, syncListAtTop]);
 
   useEffect(() => {
     if (!enabled || dragging || settling) {
@@ -377,10 +428,14 @@ export function useMobileDockSheet(
       drag.lastT = now;
       const delta = clientY - drag.pointerY;
       const { travel } = metricsRef.current;
-      const next = clamp(drag.startProgress - delta / travel, 0, 1);
-      applyProgress(next);
+      const raw = drag.startProgress - delta / travel;
+      applyProgress(clamp(raw, 0, 1));
+      // below the small sheet: it follows the finger down, towards closing
+      if (onDismissRef.current) {
+        applyDismiss(Math.max(0, -raw * travel));
+      }
     },
-    [applyProgress]
+    [applyDismiss, applyProgress]
   );
 
   const endDrag = useCallback(() => {
@@ -394,8 +449,27 @@ export function useMobileDockSheet(
     }
     const flick = drag.velocity;
     const current = progressRef.current;
-    if (Math.abs(current - drag.startProgress) > 0.025) {
+    if (Math.abs(current - drag.startProgress) > 0.025 || dismissPxRef.current > 4) {
       suppressPeekClickRef.current = true;
+    }
+    // Closing altogether: pulled well below the small sheet, a flick down while below it, or a
+    // very fast flick down from the open sheet.
+    if (onDismissRef.current) {
+      const pulled = dismissPxRef.current;
+      const far = pulled > Math.max(DISMISS_PULL_PX, metricsRef.current.collapsed * DISMISS_PULL_SHARE);
+      const flickedBelow = pulled > 12 && flick >= FLICK_CLOSE_VELOCITY;
+      const flickedAway = drag.startProgress >= 0.5 && flick >= FLICK_DISMISS_VELOCITY;
+      if (far || flickedBelow || flickedAway) {
+        const dismiss = onDismissRef.current;
+        cancelSettle();
+        applyProgress(0);
+        // it stays where it slid to while the dock's leave animation fades it (reset on the next open)
+        slideDismiss(metricsRef.current.collapsed + 24, dismiss);
+        return;
+      }
+      if (pulled > 0) {
+        slideDismiss(0);
+      }
     }
     let target = current;
     if (flick >= FLICK_CLOSE_VELOCITY) {
@@ -408,7 +482,7 @@ export function useMobileDockSheet(
       target = 0;
     }
     animateTo(target);
-  }, [animateTo]);
+  }, [animateTo, applyDismiss, applyProgress, cancelSettle, slideDismiss]);
 
   const releaseCapture = useCallback((event: React.PointerEvent<HTMLElement>) => {
     try {
@@ -601,7 +675,8 @@ export function useMobileDockSheet(
         height: `${heightPx}px`,
         maxHeight: `${heightPx}px`,
         ['--sheet-progress' as string]: String(progress),
-        transition: dragging || settling ? 'none' : undefined,
+        transition: dragging || settling || dismissPx > 0 ? 'none' : undefined,
+        ...(dismissPx > 0 ? { transform: `translateY(${dismissPx}px)`, ['--dismiss-y' as string]: `${dismissPx}px` } : {}),
       }
     : undefined;
 
