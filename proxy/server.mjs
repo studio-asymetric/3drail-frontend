@@ -66,6 +66,9 @@ const detailCache = new Map();
 // A train's page carries every point it passes and ZSR's estimates ahead, newer than the position
 // feed: an open train asks every 20 s, so keep it no longer than that (else estimates lag a minute).
 const DETAIL_CACHE_MS = 15_000;
+/** A train whose detail page failed is not asked for again for this long (ms). */
+const DETAIL_ERROR_CACHE_MS = 60_000;
+const DETAIL_CACHE_LIMIT = 600;
 const stationBoardCache = new Map();
 const STATION_BOARD_CACHE_MS = 45_000;
 
@@ -991,6 +994,10 @@ async function fetchGtallUpstream(cookie) {
 }
 
 /** Read the cached gtall state, fetch upstream when due (or forced), and save. */
+/** An empty answer right after a list of at least this many trains is taken as a failed fetch. */
+const EMPTY_LIST_DISTRUST = 10;
+let emptyAnswers = 0;
+
 async function refreshGtall({ force = false, ping = true } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const state = {
@@ -1025,8 +1032,10 @@ async function refreshGtall({ force = false, ping = true } = {}) {
           throw new Error('Handshake produced no cookies');
         }
       }
+      const previous = Array.isArray(state.data) ? state.data : [];
+      let fresh;
       try {
-        state.data = await fetchGtallUpstream(state.cookies || config.cookies);
+        fresh = await fetchGtallUpstream(state.cookies || config.cookies);
       } catch (error) {
         if (!error?.tokenError) {
           throw error;
@@ -1038,8 +1047,18 @@ async function refreshGtall({ force = false, ping = true } = {}) {
         if (!handshakeOk) {
           throw new Error('Handshake produced no cookies');
         }
-        state.data = await fetchGtallUpstream(state.cookies || config.cookies);
+        fresh = await fetchGtallUpstream(state.cookies || config.cookies);
       }
+      // ZSR now and then answers with an empty list (12:31 UTC on 11 Dec 2026, between two full
+      // ones): trains do not all vanish at once, so keep the last list and ask again next time.
+      if (Array.isArray(fresh) && fresh.length === 0 && previous.length >= EMPTY_LIST_DISTRUST && emptyAnswers < 3) {
+        emptyAnswers += 1;
+        // try again in ~10 s (not on every request); after three empty answers in a row believe it
+        state.lastFetch = now - 20;
+        throw new Error(`empty train list from ZSR (had ${previous.length}), keeping the last one`);
+      }
+      emptyAnswers = 0;
+      state.data = fresh;
       state.lastFetch = now;
       state.status = 'fresh';
       state.error = null;
@@ -1651,12 +1670,30 @@ async function ensureCookies(state) {
   return state.cookies || config.cookies;
 }
 
-/** Station list with times for one train (mapa.zsr.sk TrainDetail), cached for a minute. */
+/** Station list with times for one train (mapa.zsr.sk TrainDetail), cached briefly. */
 async function fetchTrainDetailStops(train) {
   const cached = detailCache.get(train);
   if (cached && Date.now() - cached.at < DETAIL_CACHE_MS) {
+    if (cached.error) {
+      // ZSR answered with an error a moment ago: do not ask again for every open panel
+      throw Object.assign(new Error(cached.error.message), { cached: true });
+    }
     return { stops: cached.stops, status: 'cached' };
   }
+  try {
+    return await fetchTrainDetailFresh(train);
+  } catch (error) {
+    detailCache.set(train, { at: Date.now() - DETAIL_CACHE_MS + DETAIL_ERROR_CACHE_MS, error });
+    throw error;
+  } finally {
+    // keep the cache to recent trains (it held every train asked about since the start)
+    if (detailCache.size > DETAIL_CACHE_LIMIT) {
+      detailCache.delete(detailCache.keys().next().value);
+    }
+  }
+}
+
+async function fetchTrainDetailFresh(train) {
   const state = readTrainState();
   const cookie = await ensureCookies(state);
   if (!cookie) {
@@ -1685,6 +1722,8 @@ async function fetchTrainDetailStops(train) {
   rememberStopKinds(String(train), parsed);
   const stops = classifyStops(parsed, gtfsCallsFor(train), stopKindsFor(train));
   detailCache.set(train, { at: Date.now(), stops });
+  // someone opened it (or the store refreshed it): its expected times are for everyone
+  journeyStore.offerDetail(train, stops);
   logMessage(`Fetched train detail ${train}, ${stops.length} stops`);
   return { stops, status: 'fetched' };
 }
@@ -1707,7 +1746,9 @@ async function handleDetail(reqUrl, res) {
     sendJson(res, 200, { source: 'proxy', train, status, stops: withForeignStopsFor(train, stops) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logMessage(`Train detail failed for ${train}: ${message}`);
+    if (!error?.cached) {
+      logMessage(`Train detail failed for ${train}: ${message}`);
+    }
     sendJson(res, 502, { error: message, train, stops: [] });
   }
 }
