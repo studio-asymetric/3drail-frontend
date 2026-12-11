@@ -40,8 +40,8 @@ export async function fetchSlovakiaOutline(): Promise<SlovakiaOutline> {
   fetchPromise = (async () => {
     try {
 
-      // Use Nominatim API directly (removed Overpass API due to timeouts)
-      const outline = await fetchSlovakiaOutlineFromNominatim();
+      // Our proxy keeps a copy; OpenStreetMap is asked directly only if it has none to give
+      const outline = await fetchOutlineFromProxy().catch(() => fetchSlovakiaOutlineFromNominatim());
       
       // Cache the result
       cachedOutline = outline;
@@ -61,6 +61,18 @@ export async function fetchSlovakiaOutline(): Promise<SlovakiaOutline> {
   })();
   
   return fetchPromise;
+}
+
+async function fetchOutlineFromProxy(): Promise<SlovakiaOutline> {
+  const response = await fetch('/proxy/border?mode=border', { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) {
+    throw new Error(`Border: HTTP ${response.status}`);
+  }
+  const { points } = (await response.json()) as { points?: [number, number][] };
+  if (!Array.isArray(points) || points.length <= 8) {
+    throw new Error('Border: no points');
+  }
+  return calculateBounds(points.map(([lat, lng]) => ({ lat, lng })));
 }
 
 /**

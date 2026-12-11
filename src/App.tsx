@@ -698,7 +698,6 @@ const App: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isMobile = useMobileLayout();
   const [mobileDockExpanded, setMobileDockExpanded] = useState(false);
-  const [mapBooting, setMapBooting] = useState(true);
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
@@ -1193,9 +1192,6 @@ const App: React.FC = () => {
     [stopJourneyLoad, stopStationBoardLoad]
   );
 
-  const handleCanvasStateChange = useCallback((state: 'loading' | 'loaded') => {
-    setMapBooting(state === 'loading');
-  }, []);
   const applyRoute = useCallback(
     (route: AppRoute, leaving: boolean) => {
       setAboutOpen(route.about);
@@ -1644,7 +1640,6 @@ const App: React.FC = () => {
   );
   const alertBadge = disruptionEvents.filter((event) => event.kind === 'cancel' || event.kind === 'closure').length;
   const showDock = Boolean(displayTrain || displayStation || displayAbout || displayAlerts);
-  const bootLocked = mapBooting || statusKind === 'loading';
 
   // The text panels (About, Mimoriadnosti) have no small version on a phone: they open full size,
   // and pulling them down closes them. Trains and stations open small and can be pulled up.
@@ -1921,7 +1916,7 @@ const App: React.FC = () => {
 
   return (
     <div
-      className={`shell ${panelOpen ? 'is-panel-open' : ''} ${bootLocked ? 'shell--booting' : ''}`}
+      className={`shell ${panelOpen ? 'is-panel-open' : ''}`}
       data-theme={theme}
     >
       <div className="shell__map">
@@ -1946,7 +1941,6 @@ const App: React.FC = () => {
           focusedStation={focusedStation}
           dataset={dataset}
           onOsmStatusChange={handleOsmStatusChange}
-          onCanvasStateChange={handleCanvasStateChange}
           onBusyChange={setMapBusy}
           trainsLoaded={!loading}
           theme={theme}

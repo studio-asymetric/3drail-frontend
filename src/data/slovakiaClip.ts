@@ -3,38 +3,56 @@ import type { OSMWay } from './osmRailService';
 export type LatLngPoint = { lat: number; lng: number };
 export type LatLngPolygon = LatLngPoint[];
 
+// The border has well over a thousand edges and the network a hundred thousand points, so the
+// edges are filed into latitude bands once and a point only looks at its own band.
+const BAND_DEGREES = 0.02;
+type Edge = [LatLngPoint, LatLngPoint];
+const bandCache = new WeakMap<LatLngPolygon, Map<number, Edge[]>>();
+
+function bandsOf(polygon: LatLngPolygon): Map<number, Edge[]> {
+  let bands = bandCache.get(polygon);
+  if (!bands) {
+    bands = new Map();
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const edge: Edge = [polygon[j], polygon[i]];
+      const from = Math.floor(Math.min(edge[0].lat, edge[1].lat) / BAND_DEGREES);
+      const to = Math.floor(Math.max(edge[0].lat, edge[1].lat) / BAND_DEGREES);
+      for (let band = from; band <= to; band += 1) {
+        const list = bands.get(band);
+        if (list) list.push(edge);
+        else bands.set(band, [edge]);
+      }
+    }
+    bandCache.set(polygon, bands);
+  }
+  return bands;
+}
+
+/** The polygon's edges that can touch the latitudes between `a` and `b`. */
+function edgesNear(polygon: LatLngPolygon, a: number, b: number): Iterable<Edge> {
+  const bands = bandsOf(polygon);
+  const from = Math.floor(Math.min(a, b) / BAND_DEGREES);
+  const to = Math.floor(Math.max(a, b) / BAND_DEGREES);
+  if (from === to) return bands.get(from) ?? [];
+  const edges = new Set<Edge>();
+  for (let band = from; band <= to; band += 1) bands.get(band)?.forEach((edge) => edges.add(edge));
+  return edges;
+}
+
 export function pointInPolygon(point: LatLngPoint, polygon: LatLngPolygon): boolean {
   if (polygon.length < 3) {
     return false;
   }
   let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const xi = polygon[i].lng;
-    const yi = polygon[i].lat;
-    const xj = polygon[j].lng;
-    const yj = polygon[j].lat;
+  for (const [from, to] of edgesNear(polygon, point.lat, point.lat)) {
     const intersect =
-      yi > point.lat !== yj > point.lat &&
-      point.lng < ((xj - xi) * (point.lat - yi)) / (yj - yi) + xi;
+      to.lat > point.lat !== from.lat > point.lat &&
+      point.lng < ((from.lng - to.lng) * (point.lat - to.lat)) / (from.lat - to.lat) + to.lng;
     if (intersect) {
       inside = !inside;
     }
   }
   return inside;
-}
-
-export function simplifyRing(points: LatLngPoint[], maxPoints = 120): LatLngPoint[] {
-  if (points.length <= maxPoints) {
-    return points;
-  }
-  const step = Math.ceil(points.length / maxPoints);
-  const simplified = points.filter((_, index) => index % step === 0);
-  const last = points[points.length - 1];
-  const tail = simplified[simplified.length - 1];
-  if (!tail || tail.lat !== last.lat || tail.lng !== last.lng) {
-    simplified.push(last);
-  }
-  return simplified;
 }
 
 export function isCoordinateInsideOutline(coord: LatLngPoint, polygons: LatLngPolygon[]): boolean {
@@ -97,8 +115,8 @@ export function clipPolylineToOutline(points: LatLngPoint[], polygons: LatLngPol
     const crossings = polygons
       .flatMap((polygon) => {
         const hits: number[] = [];
-        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-          const t = segmentEdgeT(start, end, polygon[j], polygon[i]);
+        for (const [from, to] of edgesNear(polygon, start.lat, end.lat)) {
+          const t = segmentEdgeT(start, end, from, to);
           if (t != null) {
             hits.push(t);
           }

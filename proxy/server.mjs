@@ -36,6 +36,7 @@ import {
 import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_URL } from './cpStationBoard.mjs';
 import { createDetailRoutes } from './detailRoute.mjs';
 import { createStationStore } from './stationStore.mjs';
+import { createBorderStore } from './borderStore.mjs';
 import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
@@ -440,6 +441,27 @@ const routeCache = new Map();
 let routeGraph = null;
 let routeGraphPack = '';
 let routeGraphBuild = null;
+
+const borderStore = createBorderStore({
+  file: path.join(path.dirname(config.cacheFile), 'border.json'),
+  log: logMessage,
+});
+
+async function handleBorder(res) {
+  const border = await borderStore.get();
+  if (!border) {
+    sendJson(res, 503, { error: 'border not available yet' });
+    return;
+  }
+  sendCompressed(
+    res,
+    200,
+    JSON.stringify({ points: border.points }),
+    'application/json; charset=utf-8',
+    { 'Cache-Control': 'public, max-age=86400' },
+    `border-${border.fetchedAt}`
+  );
+}
 
 // Stations and their positions as ZSR's live data shows them, kept next to the journeys.
 const stationStore = createStationStore({
@@ -2017,6 +2039,10 @@ const server = http.createServer(async (req, res) => {
       handleStations(req, res, reqUrl);
       return;
     }
+    if (mode === 'border') {
+      await handleBorder(res);
+      return;
+    }
     if (mode === 'disruptions') {
       await handleDisruptions(res);
       return;
@@ -2044,6 +2070,7 @@ server.listen(port, '0.0.0.0', () => {
   fs.mkdirSync(config.osmCacheDir, { recursive: true });
   console.log(`3D Railmap proxy listening on http://0.0.0.0:${port}`);
   warmupNetworkPack();
+  void borderStore.get();
   setTimeout(warmupRouteGraph, 2_000);
   scheduleJourneySync();
 });

@@ -135,20 +135,34 @@ export function locateStops(line, cum, points) {
 
 // --- Time handling ------------------------------------------------------
 
+// One formatter, and one answer per hour (the offset only changes on the hour): building a
+// formatter for every stop of every train took two seconds of the journeys answer on the server,
+// with everything else waiting behind it.
+const zoneParts = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIME_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+const zoneOffsets = new Map();
+
 function zoneOffsetMs(epochMs) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: TIME_ZONE,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(epochMs));
-  const get = (type) => Number(parts.find((part) => part.type === type)?.value);
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-  return asUtc - epochMs;
+  const hour = Math.floor(epochMs / 3_600_000);
+  let offset = zoneOffsets.get(hour);
+  if (offset === undefined) {
+    const at = hour * 3_600_000;
+    const parts = zoneParts.formatToParts(new Date(at));
+    const get = (type) => Number(parts.find((part) => part.type === type)?.value);
+    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    offset = asUtc - at;
+    if (zoneOffsets.size > 500) zoneOffsets.clear();
+    zoneOffsets.set(hour, offset);
+  }
+  return offset;
 }
 
 /** Epoch ms for a wall-clock time in Bratislava. */

@@ -18,6 +18,7 @@ tmp
 .env.*
 proxy/journeys.json
 proxy/stations.json
+proxy/border.json
 proxy/detail-legs.json
 proxy/journeys.json.tmp
 proxy/stop-memory.json

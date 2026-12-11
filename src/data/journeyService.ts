@@ -597,9 +597,9 @@ async function routesFor(tags: Record<string, string>, sigs: string[], signal?: 
       missing.push(sig);
     }
   }
-  // a few dozen signatures per request keeps the address short
-  for (let start = 0; start < missing.length; start += 60) {
-    const chunk = missing.slice(start, start + 60);
+  // a few dozen signatures per request keeps the address short; the requests go side by side
+  const chunks = Array.from({ length: Math.ceil(missing.length / 60) }, (_, i) => missing.slice(i * 60, i * 60 + 60));
+  await Promise.all(chunks.map(async (chunk) => {
     const response = await fetch(
       `/proxy/routes?mode=routes&sigs=${chunk.map(encodeURIComponent).join(',')}${regionsQuery()}`,
       { signal }
@@ -612,7 +612,7 @@ async function routesFor(tags: Record<string, string>, sigs: string[], signal?: 
       store.set(`${sig}|${tags[sig] ?? ''}`, route);
       out[sig] = route;
     }
-  }
+  }));
   if (missing.length > 0) saveRoutesSoon();
   return out;
 }

@@ -176,7 +176,7 @@ body,
   align-items: flex-end;
   justify-content: flex-end;
   padding: var(--chrome-inset, 16px);
-  /* The map shows through; the overlay only keeps the page from being used until it is ready. */
+  /* A card in the corner, nothing more: the map can be panned and zoomed while things load. */
   background: transparent;
   transition: opacity 0.35s var(--ease), visibility 0.35s var(--ease);
   pointer-events: none;
@@ -190,13 +190,6 @@ body,
 .map-loading-overlay--visible {
   opacity: 1;
   visibility: visible;
-  pointer-events: auto;
-}
-
-.shell--booting .chrome,
-.shell--booting .dock,
-.shell--booting .shell__toast {
-  pointer-events: none;
 }
 
 /* Small corner notices (position corrected, train finished, live data lost). */

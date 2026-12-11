@@ -78,7 +78,6 @@ import { REGION, REGION_ID } from '../region';
 import {
   clipWaysToOutline,
   isCoordinateInsideOutline,
-  simplifyRing,
   type LatLngPolygon,
 } from '../data/slovakiaClip';
 import { copyFor, type AppLocale } from '../i18n';
@@ -1504,7 +1503,6 @@ interface MapSceneProps {
   focusedStation?: { id: string; name: string; lat: number; lng: number } | null;
   dataset?: GtfsDataset | null;
   onOsmStatusChange?: (status: OsmStatus) => void;
-  onCanvasStateChange?: (state: 'loading' | 'loaded') => void;
   /** Something is being fetched again on a map already in use. */
   onBusyChange?: (busy: boolean) => void;
   trainsLoaded?: boolean;
@@ -1539,7 +1537,6 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
   focusedStation = null,
   dataset,
   onOsmStatusChange,
-  onCanvasStateChange,
   onBusyChange,
   trainsLoaded = false,
   theme = 'light',
@@ -1677,7 +1674,8 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         if (cancelled || outline.points.length <= 8) {
           return;
         }
-        setSvgOutlinePolygons([simplifyRing(outline.points)]);
+        // every point of it: thinned out, the border cut through Štúrovo and 36 km of track
+        setSvgOutlinePolygons([outline.points]);
       })
       .catch((error) => {
         console.error('Failed to load Slovakia outline:', error);
@@ -3610,9 +3608,6 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
   const progressPercentage = overlayActive
     ? Math.round(((readyCount + 0.18) / loadSteps.length) * 100)
     : 100;
-  useEffect(() => {
-    onCanvasStateChange?.(canvasStateClass);
-  }, [canvasStateClass, onCanvasStateChange]);
   
   return (
     <>
