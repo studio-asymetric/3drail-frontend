@@ -25,7 +25,13 @@ const TIMETABLE_PARSE_VERSION = 2;
 const LAT_METERS = 110_574;
 const LNG_METERS_AT_EQUATOR = 111_320;
 const STOP_LOCATE_METERS = 1200;
-const DETAIL_INTERVAL_MS = 1500;
+const DETAIL_INTERVAL_MS = 1200;
+/**
+ * Every running train's stop list is fetched again this often, for ZSR's expected arrival and
+ * departure at every stop ahead (sent to browsers as `est`). A train someone opens is fetched at
+ * once and its answer is used for everyone (offerDetail).
+ */
+const ESTIMATE_REFRESH_MS = 3 * 60 * 1000;
 const TIMETABLE_MAX_AGE_MS = 20 * 60 * 60 * 1000;
 const FORGET_AFTER_MS = 36 * 60 * 60 * 1000;
 const SAVE_DELAY_MS = 5000;
@@ -182,6 +188,35 @@ function parseZsrDateTime(text) {
  * at the train's current stop (gtall CasPlan + OrderCurrentStation); days roll
  * over whenever the clock goes backwards by more than six hours.
  */
+/**
+ * ZSR's expected delay at every stop still ahead, from a stop list: [index, arrival delay (s),
+ * departure delay (s)]; null when it shows no delay anywhere (the timetable then says it all).
+ */
+export function estimatesOf(stops) {
+  const late = (planned, expected) => {
+    const p = clockMinutes(planned);
+    const e = clockMinutes(expected);
+    if (p == null || e == null) return null;
+    let diff = e - p;
+    if (diff < -720) diff += 1440;
+    if (diff > 720) diff -= 1440;
+    return diff > 0 && diff < 600 ? diff * 60 : 0;
+  };
+  const out = [];
+  let any = false;
+  stops.forEach((stop, index) => {
+    if (stop.state === 'passed' || stop.foreign) return;
+    const arr = late(stop.scheduledArrival || stop.scheduledDeparture, stop.arrival || stop.departure);
+    const dep = late(stop.scheduledDeparture || stop.scheduledArrival, stop.departure || stop.arrival);
+    if (arr == null && dep == null) return;
+    const a = arr ?? dep;
+    const d = dep ?? arr;
+    if (a > 0 || d > 0) any = true;
+    out.push([index, a, d]);
+  });
+  return any ? out : null;
+}
+
 export function scheduleEpochs(stops, anchorIndex, anchorText, nowMs = Date.now()) {
   const minutes = stops.map((stop) => ({
     arr: clockMinutes(stop.scheduledArrival),
@@ -398,7 +433,7 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       !entry ||
       entry.sig !== sig ||
       entry.parse !== TIMETABLE_PARSE_VERSION ||
-      Date.now() - entry.fetchedAt > TIMETABLE_MAX_AGE_MS
+      Date.now() - entry.fetchedAt > Math.min(TIMETABLE_MAX_AGE_MS, ESTIMATE_REFRESH_MS)
     );
   };
 
@@ -496,6 +531,7 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
         const usable = timetable && timetable.sig === entry.sig;
         let stops = [];
         let t0 = 0;
+        let est = null;
         const bus = [];
         if (usable) {
           // Stretches run by replacement bus: metres along the line from the first to the last bus stop of each run.
@@ -542,6 +578,7 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
             index,
             kind,
           ]);
+          est = estimatesOf(timetable.stops);
         }
         if (!routesOut[entry.sig]) {
           routesOut[entry.sig] = {
@@ -557,6 +594,8 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
           sig: entry.sig,
           t0,
           ...(bus.length > 0 ? { bus } : {}),
+          // ZSR's expected delay at the stops ahead: [stop index, at arrival (s), at departure (s)]
+          ...(est ? { est } : {}),
           // [metres along line, scheduled arrival (s after t0), scheduled departure, stop index, kind code]
           stops,
         });
@@ -568,6 +607,26 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       const body = `{"v":${JOURNEY_PAYLOAD_VERSION},"routes":${routeList},"journeys":${list}}`;
       payloadCache = { at: nowMs, body, etag };
       return body;
+    },
+
+    /**
+     * A stop list fetched for someone who opened the train: kept as its timetable, so every
+     * visitor gets these expected times without asking ZSR again.
+     */
+    offerDetail(train, stops) {
+      const entry = live.get(String(train));
+      if (!entry || !Array.isArray(stops) || stops.length === 0) {
+        return;
+      }
+      timetables.set(String(train), {
+        train: String(train),
+        sig: entry.sig,
+        stops,
+        fetchedAt: Date.now(),
+        parse: TIMETABLE_PARSE_VERSION,
+      });
+      payloadCache = null;
+      save();
     },
 
     /** ETag of the current payload, so unchanged lists can be answered with 304. */
