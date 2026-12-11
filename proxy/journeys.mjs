@@ -276,7 +276,13 @@ export function scheduleEpochs(stops, anchorIndex, anchorText, nowMs = Date.now(
 
 // --- Store ----------------------------------------------------------------
 
-export function createJourneyStore({ file, log = () => undefined, fetchDetail, classify = (train, stops) => classifyStops(stops) }) {
+export function createJourneyStore({
+  file,
+  log = () => undefined,
+  fetchDetail,
+  classify = (train, stops) => classifyStops(stops),
+  onStops = () => undefined,
+}) {
   let graph = null;
   /** sig -> { line: [[lat,lng]], encoded, cum, located: (number|null)[], hops, tracedAt } */
   const routes = new Map();
@@ -414,6 +420,7 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
               sig: current.sig,
               stops,
               fetchedAt: Date.now(),
+              delay: current.delay,
               parse: TIMETABLE_PARSE_VERSION,
             });
             payloadCache = null;
@@ -425,6 +432,15 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       }
       pumpDetails();
     }, DETAIL_INTERVAL_MS);
+  };
+
+  /** The feed's delay moved by a minute or more since the train's list was read (not within 20 s of it). */
+  const delayChanged = (train) => {
+    const entry = timetables.get(train);
+    const now = live.get(train);
+    return Boolean(
+      entry && now && entry.delay != null && Math.abs(now.delay - entry.delay) >= 1 && Date.now() - entry.fetchedAt > 20_000
+    );
   };
 
   const needsTimetable = (train, sig) => {
@@ -491,7 +507,13 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
           traceJourney(sig, points);
           traced += 1;
         }
-        if (needsTimetable(train, sig) && !queued.has(train)) {
+        if (delayChanged(train)) {
+          // its expected times are out of date: fetch them next
+          const at = detailQueue.indexOf(train);
+          if (at >= 0) detailQueue.splice(at, 1);
+          queued.add(train);
+          detailQueue.unshift(train);
+        } else if (needsTimetable(train, sig) && !queued.has(train)) {
           queued.add(train);
           detailQueue.push(train);
         }
@@ -595,7 +617,8 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
           t0,
           ...(bus.length > 0 ? { bus } : {}),
           // ZSR's expected delay at the stops ahead: [stop index, at arrival (s), at departure (s)]
-          ...(est ? { est } : {}),
+          // …and the feed's delay (s) when that list was read, to tell when the estimates are older news
+          ...(est ? { est, estDelay: (timetable.delay ?? 0) * 60 } : {}),
           // [metres along line, scheduled arrival (s after t0), scheduled departure, stop index, kind code]
           stops,
         });
@@ -618,15 +641,28 @@ export function createJourneyStore({ file, log = () => undefined, fetchDetail, c
       if (!entry || !Array.isArray(stops) || stops.length === 0) {
         return;
       }
+      // the rows and the route points line up: where each station of this train is
+      onStops(String(train), stops, entry.points);
       timetables.set(String(train), {
         train: String(train),
         sig: entry.sig,
         stops,
         fetchedAt: Date.now(),
+        delay: entry.delay,
         parse: TIMETABLE_PARSE_VERSION,
       });
       payloadCache = null;
       save();
+    },
+
+    /** What the detailed line of a running route is built from, or null. */
+    detailInput(sig) {
+      const route = routeFor(sig);
+      const entry = [...live.values()].find((item) => item.sig === sig);
+      if (!route || !entry || !route.line || route.line.length < 2) {
+        return null;
+      }
+      return { points: entry.points, line: route.line, located: route.located };
     },
 
     /** ETag of the current payload, so unchanged lists can be answered with 304. */

@@ -34,6 +34,8 @@ import {
   traceRoute,
 } from './railRoute.mjs';
 import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_URL } from './cpStationBoard.mjs';
+import { createDetailRoutes } from './detailRoute.mjs';
+import { createStationStore } from './stationStore.mjs';
 import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
@@ -439,14 +441,46 @@ let routeGraph = null;
 let routeGraphPack = '';
 let routeGraphBuild = null;
 
+// Stations and their positions as ZSR's live data shows them, kept next to the journeys.
+const stationStore = createStationStore({
+  file: path.join(path.dirname(config.cacheFile), 'stations.json'),
+  log: logMessage,
+});
+stationStore.load();
+
 // Every running train's route and timetable, kept across restarts in /data.
 const journeyStore = createJourneyStore({
+  onStops: (train, stops, points) => stationStore.observe(train, stops, points),
   file: path.join(path.dirname(config.cacheFile), 'journeys.json'),
   log: logMessage,
   fetchDetail: async (train) => (await fetchTrainDetailStops(train)).stops,
   classify: (train, stops) => classifyStops(stops, gtfsCallsFor(train), stopKindsFor(train)),
 });
 journeyStore.load();
+
+// Detailed lines of opened trains' routes, traced on demand in a worker.
+const detailRoutes = createDetailRoutes({
+  file: path.join(path.dirname(config.cacheFile), 'detail-legs.json'),
+  cacheDir: config.osmCacheDir,
+  log: logMessage,
+});
+
+async function handleRouteDetail(req, res, reqUrl) {
+  const sig = reqUrl.searchParams.get('sig') ?? '';
+  const input = /^[0-9a-f]{8,40}$/.test(sig) ? journeyStore.detailInput(sig) : null;
+  if (!input) {
+    sendJson(res, 404, { error: 'unknown route' });
+    return;
+  }
+  try {
+    const detail = await detailRoutes.get(sig, input);
+    sendReusable(req, res, JSON.stringify({ sig, line: detail.line, at: detail.at }), 'application/json; charset=utf-8', 'no-cache');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logMessage(`Detail route failed for ${sig}: ${message}`);
+    sendJson(res, 502, { error: message });
+  }
+}
 
 async function ensureRouteGraph() {
   const packPath = await ensureNetworkPack();
@@ -826,11 +860,12 @@ function parseCsvRows(text) {
 }
 
 function buildStationsBody() {
+  // The old timetable export only seeds the list: positions and new stations come from ZSR's
+  // live data (stationStore). Without the export the list is the live one alone.
   const dir = gtfsDir();
-  if (!dir) {
-    throw new Error('GTFS stops.txt not found');
-  }
-  const stops = parseCsvRows(fs.readFileSync(path.join(dir, 'stops.txt'), 'utf8'));
+  const stops = dir
+    ? parseCsvRows(fs.readFileSync(path.join(dir, 'stops.txt'), 'utf8'))
+    : { headers: [], rows: [] };
   const col = (name) => stops.headers.indexOf(name);
   const [idIdx, nameIdx, latIdx, lonIdx, codeIdx, uicIdx] = [
     'stop_id',
@@ -841,8 +876,8 @@ function buildStationsBody() {
     'stop_uic_code',
   ].map(col);
   const trips = new Map();
-  const stopTimesPath = path.join(dir, 'stop_times.txt');
-  if (fs.existsSync(stopTimesPath)) {
+  const stopTimesPath = dir ? path.join(dir, 'stop_times.txt') : '';
+  if (stopTimesPath && fs.existsSync(stopTimesPath)) {
     const stopTimes = parseCsvRows(fs.readFileSync(stopTimesPath, 'utf8'));
     const stopIdx = stopTimes.headers.indexOf('stop_id');
     stopTimes.rows.forEach((row) => {
@@ -874,7 +909,7 @@ function buildStationsBody() {
   return JSON.stringify({
     v: 1,
     fields: ['id', 'name', 'lat', 'lng', 'trips', 'code', 'uic'],
-    stations,
+    stations: stationStore.merge(stations),
   });
 }
 
@@ -893,16 +928,18 @@ function handleStations(req, res, reqUrl) {
     return;
   }
   try {
-    if (!stationsBody) {
-      stationsBody = buildStationsBody();
+    // rebuilt when the live data has taught us something new
+    if (!stationsBody || stationsBody.version !== stationStore.version()) {
+      const version = stationStore.version();
+      stationsBody = { version, body: buildStationsBody() };
     }
-    sendCompressed(
+    sendReusable(
+      req,
       res,
-      200,
-      stationsBody,
+      stationsBody.body,
       'application/json; charset=utf-8',
-      { 'Cache-Control': 'public, max-age=3600' },
-      'stations'
+      'no-cache',
+      `stations-sk-${stationsBody.version}-${stationsBody.body.length}`
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1927,6 +1964,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (mode === 'journeys') {
       handleJourneys(req, res, reqUrl);
+      return;
+    }
+    if (mode === 'route-detail') {
+      await handleRouteDetail(req, res, reqUrl);
       return;
     }
     if (mode === 'routes') {

@@ -103,7 +103,7 @@ function waysFromTile(buffer, zoom, tileX, tileY) {
   return ways;
 }
 
-async function loadVectorTile(cacheDir, zoom, tileX, tileY, _apiKey) {
+export async function loadVectorTile(cacheDir, zoom, tileX, tileY, _apiKey) {
   const file = path.join(cacheDir, `ofmrail_${zoom}_${tileX}_${tileY}.json`);
   if (fs.existsSync(file)) {
     try {
