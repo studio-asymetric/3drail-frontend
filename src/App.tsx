@@ -186,6 +186,14 @@ function indexByStationName(stops: JourneyStop[], name?: string): number {
   });
 }
 
+type NameIndex = {
+  stops: { folded: string; stop: GtfsDataset['stops'][string] }[];
+  found: Map<string, GtfsDataset['stops'][string] | null>;
+};
+const nameIndexes = new WeakMap<GtfsDataset, NameIndex>();
+
+// The open train's panel looks every stop up on every redraw. Normalising each of the thousands
+// of station names each time took over 100 ms and stalled the camera flying to the train.
 function gtfsStopForName(name: string, dataset: GtfsDataset | null) {
   if (!dataset) {
     return null;
@@ -194,14 +202,26 @@ function gtfsStopForName(name: string, dataset: GtfsDataset | null) {
   if (!key) {
     return null;
   }
+  let index = nameIndexes.get(dataset);
+  if (!index) {
+    index = {
+      stops: Object.values(dataset.stops).map((stop) => ({ folded: foldName(stop.name), stop })),
+      found: new Map(),
+    };
+    nameIndexes.set(dataset, index);
+  }
+  const cached = index.found.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
   // An exact name wins. Otherwise the closest name that starts with the other (or the
   // other way round): "Trnava" must not land on "Trnava Hora" just because that comes first.
-  let best: (typeof dataset.stops)[string] | null = null;
+  let best: GtfsDataset['stops'][string] | null = null;
   let bestGap = Infinity;
-  for (const stop of Object.values(dataset.stops)) {
-    const folded = foldName(stop.name);
+  for (const { folded, stop } of index.stops) {
     if (folded === key) {
-      return stop;
+      best = stop;
+      break;
     }
     if (folded.startsWith(key) || key.startsWith(folded)) {
       const gap = Math.abs(folded.length - key.length);
@@ -211,6 +231,7 @@ function gtfsStopForName(name: string, dataset: GtfsDataset | null) {
       }
     }
   }
+  index.found.set(key, best);
   return best;
 }
 

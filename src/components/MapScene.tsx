@@ -2924,17 +2924,35 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       return undefined;
     }
     const abort = new AbortController();
+    const map = mapRef.current;
+    let apply: (() => void) | null = null;
     fetch(`/proxy/route-detail?mode=route-detail&sig=${stored.sig}`, { signal: abort.signal })
       .then((response) => (response.ok ? (response.json() as Promise<RouteDetail>) : null))
       .then((detail) => {
-        if (!detail || !journeyAnimatorRef.current.setDetail(stored.sig, detail)) {
+        if (!detail || abort.signal.aborted) {
           return;
         }
-        journeyAnimatorRef.current.update(trainsRef.current);
-        setJourneysVersion((value) => value + 1);
+        apply = () => {
+          if (!journeyAnimatorRef.current.setDetail(stored.sig, detail)) {
+            return;
+          }
+          journeyAnimatorRef.current.update(trainsRef.current);
+          setJourneysVersion((value) => value + 1);
+        };
+        // Redrawing the route while the camera is still flying to the train made it stutter.
+        if (map?.isMoving()) {
+          map.once('moveend', apply);
+        } else {
+          apply();
+        }
       })
       .catch(() => undefined); // the coarse line stays
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      if (apply) {
+        map?.off('moveend', apply);
+      }
+    };
     // journeysVersion: the journey may arrive after the train was opened
   }, [focusedTrainNumber, journeysVersion]);
 
