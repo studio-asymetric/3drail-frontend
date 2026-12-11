@@ -581,6 +581,7 @@ const MapScene = lazy(() => import('./components/MapScene').then((module) => ({ 
 const App: React.FC = () => {
   const [trains, setTrains] = useState<TrainRenderState[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mapBusy, setMapBusy] = useState(false);
   const [dataset, setDataset] = useState<GtfsDataset | null>(null);
   const bootRoute = useMemo(() => parseAppRoute(), []);
   const [focusedTrainNumber, setFocusedTrainNumber] = useState<string | null>(bootRoute.train);
@@ -1946,6 +1947,7 @@ const App: React.FC = () => {
           dataset={dataset}
           onOsmStatusChange={handleOsmStatusChange}
           onCanvasStateChange={handleCanvasStateChange}
+          onBusyChange={setMapBusy}
           trainsLoaded={!loading}
           theme={theme}
           locale={locale}
@@ -1970,6 +1972,7 @@ const App: React.FC = () => {
           </button>
           <small className="chrome__brand-meta">
             {loading ? t.loadingTrains : t.trainsCount(trains.length)}
+            {mapBusy && <span className="chrome__brand-spinner" role="status" aria-label={t.loadingTrains} />}
             {' · '}
             <ClockLabel locale={locale} />
             {' · '}

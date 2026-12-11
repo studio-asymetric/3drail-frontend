@@ -62,6 +62,7 @@ import {
   estimatedDelaySeconds,
   fetchJourneys,
   journeysBuilding,
+  type RouteDetail,
   isOnBus,
   JourneyAnimator,
   timelineProgress,
@@ -1504,6 +1505,8 @@ interface MapSceneProps {
   dataset?: GtfsDataset | null;
   onOsmStatusChange?: (status: OsmStatus) => void;
   onCanvasStateChange?: (state: 'loading' | 'loaded') => void;
+  /** Something is being fetched again on a map already in use. */
+  onBusyChange?: (busy: boolean) => void;
   trainsLoaded?: boolean;
   theme?: MapTheme;
   locale?: AppLocale;
@@ -1537,6 +1540,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
   dataset,
   onOsmStatusChange,
   onCanvasStateChange,
+  onBusyChange,
   trainsLoaded = false,
   theme = 'light',
   locale = 'sk',
@@ -2914,6 +2918,28 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     trainCanvasRef.current?.setDimmed(Boolean(focusedTrainNumber));
   }, [focusedTrainNumber]);
 
+  // The opened train's route on the detailed tracks: the proxy traces it on demand, then the
+  // route, the pill and the passed part all move onto it.
+  useEffect(() => {
+    const stored = focusedTrainNumber ? journeyAnimatorRef.current.journey(focusedTrainNumber) : undefined;
+    if (REGION_ID !== 'sk' || !stored || !stored.ok || stored.detailed) {
+      return undefined;
+    }
+    const abort = new AbortController();
+    fetch(`/proxy/route-detail?mode=route-detail&sig=${stored.sig}`, { signal: abort.signal })
+      .then((response) => (response.ok ? (response.json() as Promise<RouteDetail>) : null))
+      .then((detail) => {
+        if (!detail || !journeyAnimatorRef.current.setDetail(stored.sig, detail)) {
+          return;
+        }
+        journeyAnimatorRef.current.update(trainsRef.current);
+        setJourneysVersion((value) => value + 1);
+      })
+      .catch(() => undefined); // the coarse line stays
+    return () => abort.abort();
+    // journeysVersion: the journey may arrive after the train was opened
+  }, [focusedTrainNumber, journeysVersion]);
+
   // --- Timetable-driven positions -------------------------------------------
   // Load every running train's route + timetable from the proxy, then move the
   // pills along the rails between ZSR's position reports.
@@ -3566,7 +3592,19 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     { id: 'timetables', label: mapCopy.mapStepTimetables, ready: journeysTried },
   ];
   const pendingSteps = loadSteps.filter((step) => !step.ready);
-  const overlayActive = pendingSteps.length > 0;
+  // The loading card is for the first load only. Later rechecks (more rails after a pan, a new
+  // station list) must not cover a map in use: the header shows a small spinner instead.
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const stillPending = pendingSteps.length > 0;
+  useEffect(() => {
+    if (!stillPending) {
+      setLoadedOnce(true);
+    }
+  }, [stillPending]);
+  const overlayActive = stillPending && !loadedOnce;
+  useEffect(() => {
+    onBusyChange?.(stillPending && loadedOnce);
+  }, [stillPending, loadedOnce, onBusyChange]);
   const canvasStateClass = overlayActive ? 'loading' : 'loaded';
   const readyCount = loadSteps.length - pendingSteps.length;
   const progressPercentage = overlayActive

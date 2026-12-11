@@ -24,7 +24,7 @@ const COPY: Record<AppLocale, LegendCopy> = {
   sk: {
     title: 'Legenda',
     trains: 'Vlaky',
-    delays: ['Načas', 'Meškanie 1 – 9 min', 'Meškanie 10 – 29 min', 'Meškanie 30 min a viac'],
+    delays: ['Načas (do 2 min)', 'Meškanie 3 – 9 min', 'Meškanie 10 – 29 min', 'Meškanie 30 min a viac'],
     direction: 'Šípka ukazuje smer jazdy',
     selected: 'Otvorený vlak, ostatné sú stlmené',
     route: 'Trasa otvoreného vlaku',
@@ -36,7 +36,7 @@ const COPY: Record<AppLocale, LegendCopy> = {
   cs: {
     title: 'Legenda',
     trains: 'Vlaky',
-    delays: ['Včas', 'Zpoždění 1 – 9 min', 'Zpoždění 10 – 29 min', 'Zpoždění 30 min a více'],
+    delays: ['Včas (do 2 min)', 'Zpoždění 3 – 9 min', 'Zpoždění 10 – 29 min', 'Zpoždění 30 min a více'],
     direction: 'Šipka ukazuje směr jízdy',
     selected: 'Otevřený vlak, ostatní jsou ztlumené',
     route: 'Trasa otevřeného vlaku',
@@ -48,7 +48,7 @@ const COPY: Record<AppLocale, LegendCopy> = {
   en: {
     title: 'Legend',
     trains: 'Trains',
-    delays: ['On time', '1 – 9 min late', '10 – 29 min late', '30 min or more late'],
+    delays: ['On time (up to 2 min)', '3 – 9 min late', '10 – 29 min late', '30 min or more late'],
     direction: 'The arrow shows which way it is going',
     selected: 'The open train; the others are faded',
     route: 'Route of the open train',

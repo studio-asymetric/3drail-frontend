@@ -41,6 +41,10 @@ export interface Journey {
   bus: Array<[number, number]>;
   /** ZSR's expected delays ahead, refreshed by the proxy every few minutes (see estimatedJourney). */
   est?: DelayEstimate[];
+  /** The live feed's delay (s) when those were read (see newerDelay). */
+  estDelay?: number;
+  /** The line is the detailed one (see detailJourney). */
+  detailed?: boolean;
   ok: boolean;
 }
 
@@ -219,11 +223,10 @@ const MIN_STOP_DWELL_SECONDS = 50;
 const ARRIVE_AFTER_SECONDS = 0;
 const DEPART_AFTER_SECONDS = 10;
 /**
- * ZSR's delay is rounded up to whole minutes and was measured at the last station, while
- * trains tend to win some of it back. The model runs on this much less delay (never below
- * zero), so it errs towards being early rather than late.
+ * Taken off the reported delay of a train without estimates. None: a train 3 minutes late is
+ * drawn 3 minutes late (a minute off it made a delayed train arrive early on the map).
  */
-const DELAY_OPTIMISM_SECONDS = 60;
+const DELAY_OPTIMISM_SECONDS = 0;
 /** Seconds a train takes to reach cruising pace after a stand, and to brake into the next. */
 const ACCEL_SECONDS = 45;
 
@@ -254,6 +257,8 @@ type RawJourney = {
   stops: Array<[number, number | null, number | null, number, number?]>;
   /** ZSR's expected delay at the stops ahead: [index in ZSR's list, at arrival (s), at departure (s)]. */
   est?: Array<[number, number, number]>;
+  /** The live feed's delay (s) when the estimates were read. */
+  estDelay?: number;
   at?: Array<number | null>;
   ok: boolean;
 };
@@ -349,7 +354,7 @@ export function buildJourney(raw: RawJourney): Journey | null {
     runs,
     at: raw.at ?? [],
     bus: raw.bus ?? [],
-    ...(est && est.length > 0 ? { est } : {}),
+    ...(est && est.length > 0 ? { est, estDelay: raw.estDelay ?? 0 } : {}),
     ok: raw.ok,
   };
 }
@@ -846,7 +851,76 @@ export interface LiveTrainInput {
  * Turns (timetable, live delay, last reported checkpoint) into a position on
  * the rails. Call `update()` on every live refresh and `position()` per frame.
  */
+/** The detailed line of a route (the proxy's route-detail): its polyline and each ZSR point's vertex in it. */
+export type RouteDetail = { line: string; at: Array<number | null> };
+
+/**
+ * The same journey on the detailed line. Everything measured along the old line (points, stops,
+ * bus stretches) is moved to the matching distance on the new one, so the pill, the drawn route
+ * and its passed/ahead cut all agree. `move` converts a distance along the old line.
+ */
+export function detailJourney(journey: Journey, detail: RouteDetail): { journey: Journey; move: (along: number) => number } | null {
+  const points = decodePolyline(detail.line);
+  if (points.length < 2 || detail.at.length !== journey.at.length) {
+    return null;
+  }
+  const lat = new Float64Array(points.length);
+  const lng = new Float64Array(points.length);
+  const cum = new Float64Array(points.length);
+  points.forEach((point, index) => {
+    lat[index] = point.lat;
+    lng[index] = point.lng;
+    if (index > 0) {
+      cum[index] = cum[index - 1] + meters(lat[index - 1], lng[index - 1], point.lat, point.lng);
+    }
+  });
+  const pairs: Array<[number, number]> = [];
+  journey.at
+    .map((along, i): [number | null, number | null] => [along, detail.at[i] == null ? null : cum[detail.at[i] as number] ?? null])
+    .filter((pair): pair is [number, number] => pair[0] != null && pair[1] != null)
+    .sort((a, b) => a[0] - b[0])
+    .forEach(([from, to]) => {
+      const last = pairs[pairs.length - 1];
+      if (!last || (from > last[0] && to >= last[1])) {
+        pairs.push([from, to]);
+      }
+    });
+  if (pairs.length < 2) {
+    return null;
+  }
+  const move = (along: number) => {
+    let i = 1;
+    while (i < pairs.length - 1 && pairs[i][0] < along) i += 1;
+    const [a, b] = [pairs[i - 1], pairs[i]];
+    // before the first and after the last point the distance to it is kept
+    const to =
+      along <= pairs[0][0]
+        ? pairs[0][1] - (pairs[0][0] - along)
+        : along >= pairs[pairs.length - 1][0]
+          ? pairs[pairs.length - 1][1] + (along - pairs[pairs.length - 1][0])
+          : a[1] + ((b[1] - a[1]) * (along - a[0])) / (b[0] - a[0]);
+    return Math.max(0, Math.min(cum[cum.length - 1], to));
+  };
+  const moved = <T extends { along: number }>(item: T): T => ({ ...item, along: move(item.along) });
+  return {
+    move,
+    journey: {
+      ...journey,
+      lat,
+      lng,
+      cum,
+      stops: journey.stops.map(moved),
+      ...(journey.sched ? { sched: journey.sched.map(moved) } : {}),
+      at: journey.at.map((along) => (along == null ? null : move(along))),
+      bus: journey.bus.map(([from, to]): [number, number] => [move(from), move(to)]),
+      detailed: true,
+    },
+  };
+}
+
 export class JourneyAnimator {
+  /** Detailed lines fetched for opened routes, by route signature. */
+  private details = new Map<string, RouteDetail>();
   private journeys = new Map<string, Journey>();
   private states = new Map<string, TrainModelState>();
   /** Delay (s) read off ZSR's own estimated times for a train's next station: beats the feed's delay. */
@@ -891,8 +965,23 @@ export class JourneyAnimator {
     if (!estimated) {
       return alongAtTime(journey, tSeconds - state.delaySeconds);
     }
-    // the estimates carry the delay; only time made up since (a lowered delay) moves it on
-    return alongAtTime(estimated, tSeconds - Math.min(0, state.delaySeconds - state.reportedDelay));
+    // the estimates carry the delay; time made up since (a lowered delay) moves it on, and a delay
+    // the feed reported after they were read holds it back
+    return alongAtTime(estimated, tSeconds - Math.min(0, state.delaySeconds - state.reportedDelay) - this.newerDelay(train, journey, state));
+  }
+
+  /**
+   * Seconds the shared estimates are behind the live feed: they can be a few minutes old, and a
+   * train can lose time since (Ex 619 ran into Žilina on time on the map while 4 minutes late).
+   * Only a rise since they were read counts, and only what they do not already expect.
+   */
+  private newerDelay(train: string, journey: Journey, state: TrainModelState): number {
+    if (this.profiles.has(train) || !journey.est) {
+      return 0; // the opened train's own list is read every 20 s
+    }
+    const ahead = journey.est.find((point) => (journey.at[point.index] ?? -1) >= state.floor - 50);
+    const expected = ahead?.arr ?? 0;
+    return Math.max(0, state.reportedDelay - Math.max(expected, journey.estDelay ?? 0));
   }
 
   setEstimate(train: string, delaySeconds: number | null) {
@@ -903,7 +992,41 @@ export class JourneyAnimator {
     }
   }
 
+  /** Puts every train of this route on its detailed line; false when it does not fit. */
+  setDetail(sig: string, detail: RouteDetail): boolean {
+    let applied = false;
+    this.journeys.forEach((journey, train) => {
+      if (journey.sig !== sig || journey.detailed) {
+        return;
+      }
+      const detailed = detailJourney(journey, detail);
+      if (!detailed) {
+        return;
+      }
+      applied = true;
+      this.journeys.set(train, detailed.journey);
+      const state = this.states.get(train);
+      if (state && state.sig === sig) {
+        // distances along the line the model keeps move with it
+        state.floor = detailed.move(state.floor);
+        state.shownAlong = state.shownAlong == null ? null : detailed.move(state.shownAlong);
+        state.fixFloor = state.fixFloor == null ? undefined : detailed.move(state.fixFloor);
+      }
+    });
+    if (applied) {
+      this.details.set(sig, detail);
+    }
+    return applied;
+  }
+
   setJourneys(journeys: Map<string, Journey>) {
+    journeys.forEach((journey, train) => {
+      const detail = this.details.get(journey.sig);
+      const detailed = detail ? detailJourney(journey, detail) : null;
+      if (detailed) {
+        journeys.set(train, detailed.journey);
+      }
+    });
     this.journeys = journeys;
     this.states.forEach((state, train) => {
       const journey = journeys.get(train);

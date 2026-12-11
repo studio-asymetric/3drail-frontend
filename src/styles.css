@@ -3976,3 +3976,22 @@ body,
   margin-right: 0.3em;
   vertical-align: -0.1em;
 }
+
+/* A quiet recheck on a map already in use: a small spinner by the train count (desktop). */
+.chrome__brand-spinner {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-left: 5px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: freshness-spin 0.7s linear infinite;
+}
+
+@media (max-width: 800px) {
+  .chrome__brand-spinner {
+    display: none;
+  }
+}

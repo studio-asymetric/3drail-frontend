@@ -357,6 +357,9 @@ export function vehicleInk(color: string | undefined, theme: 'light' | 'dark'): 
 /** On the map they are black pills with a white outline and white text, like the station pill. */
 export const VEHICLE_MAP_PILL_COLOR = '#151515';
 
+/** From this many minutes a train stops being drawn as on time. */
+export const LATE_FROM_MINUTES = 3;
+
 export function getDelayColor(delayMinutes: number): string {
   if (delayMinutes >= 30) {
     return '#D12F2F';
@@ -364,7 +367,8 @@ export function getDelayColor(delayMinutes: number): string {
   if (delayMinutes >= 10) {
     return '#FF6E12';
   }
-  if (delayMinutes > 0) {
+  // a couple of minutes is nothing to a passenger: yellow from 3
+  if (delayMinutes >= LATE_FROM_MINUTES) {
     return '#F0B400';
   }
   return '#1B9E6A';
