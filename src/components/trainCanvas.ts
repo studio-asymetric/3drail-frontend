@@ -2,7 +2,7 @@ import type { Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl';
 import { contrastInk } from '../data/trainService';
 import { METRO_LOGO_HEIGHT, METRO_LOGO_PATH, METRO_LOGO_WIDTH } from '../data/metroLogo';
 import { stadiumEdgePoint, TRAIN_ARROW_INSET_PX } from '../data/trainPill';
-import { RENDER_PIXEL_RATIO } from '../perf';
+import { renderPixelRatio } from '../perf';
 import { screenProjection } from '../data/screenProjection';
 import { PERF_HUD, perfAdd, perfSet } from '../perfHud';
 
@@ -245,7 +245,7 @@ export class TrainCanvasLayer {
 
   private handleResize = () => {
     const container = this.map.getContainer();
-    this.dpr = RENDER_PIXEL_RATIO;
+    this.dpr = renderPixelRatio();
     const width = container.clientWidth;
     const height = container.clientHeight;
     this.canvas.width = Math.round(width * this.dpr);

@@ -55,7 +55,7 @@ import {
   type OsmPathResult,
 } from '../data/trainOsmMapper';
 import { closeRailGaps } from '../data/railStitch';
-import { FOLLOW_FRAME_MS, LITE_MODE, RENDER_PIXEL_RATIO, TRAIN_FRAME_MS } from '../perf';
+import { FOLLOW_FRAME_MS, LITE_MODE, TRAIN_FRAME_MS, renderPixelRatio, watchPixelRatio } from '../perf';
 import { decodePolyline, encodePolyline, fetchTrainRoute } from '../data/routeService';
 import {
   estimatedDelayProfile,
@@ -1867,12 +1867,23 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         [VIEW_BOUNDS.maxLng + MAP_VIEW_BOUNDS_PAD.lng, VIEW_BOUNDS.maxLat + MAP_VIEW_BOUNDS_PAD.lat],
       ],
       attributionControl: false,
-      pixelRatio: RENDER_PIXEL_RATIO,
+      pixelRatio: renderPixelRatio(),
       fadeDuration: 0,
       maxParallelImageRequests: 12,
       maxTileCacheZoomLevels: 8,
     });
     mapRef.current = map;
+    // Moved to another monitor or zoomed: render at the new sharpness (the train canvas follows
+    // the map's resize).
+    const stopWatchingRatio = watchPixelRatio(() => {
+      if (mapRef.current !== map) {
+        stopWatchingRatio();
+        return;
+      }
+      map.setPixelRatio(renderPixelRatio());
+      map.resize();
+    });
+    map.once('remove', stopWatchingRatio);
     if (import.meta.env.DEV) {
       const debug = window as unknown as { __railMap?: MapLibreMap; __railEntries?: Map<string, TrainMarkerEntry> };
       debug.__railMap = map;
@@ -2951,7 +2962,8 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
             schedule();
           }
         },
-        !haveJourneys ? 2_000 : REGION_ID !== 'sk' ? 20_000 : 2 * 60 * 1000
+        // Slovakia's carry ZSR's expected times, refreshed every 3 minutes on the server
+        !haveJourneys ? 2_000 : REGION_ID !== 'sk' ? 20_000 : 60 * 1000
       );
     };
     load().then(() => {

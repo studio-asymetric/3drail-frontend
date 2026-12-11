@@ -1,4 +1,4 @@
-import { LITE_MODE, RENDER_PIXEL_RATIO } from './perf';
+import { LITE_MODE, renderPixelRatio } from './perf';
 
 /**
  * On-device performance readout, shown with `?perf` in the URL (e.g. mojvlak.sk/?perf).
@@ -93,7 +93,7 @@ export function startPerfHud() {
     const lines = [
       `fps ${fps.toFixed(0).padStart(3)}  p95 ${p95.toFixed(0)}ms`,
       `long ${longCount} (${longMs.toFixed(0)}ms)`,
-      `dpr ${RENDER_PIXEL_RATIO}${LITE_MODE ? ' lite' : ''}`,
+      `dpr ${renderPixelRatio()}${LITE_MODE ? ' lite' : ''}`,
     ];
     longCount = 0;
     longMs = 0;

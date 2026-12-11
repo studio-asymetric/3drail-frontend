@@ -246,7 +246,7 @@ describe('JourneyAnimator isWaiting', () => {
     expect(animator.isWaiting('9', now)).toBe(false);
   });
 
-  it('is true when a small delay rise leaves the pill standing ahead of the model', () => {
+  it('slides the pill back onto its new position after a delay rise, instead of pausing it', () => {
     const now = (t0 + 1800) * 1000;
     vi.useFakeTimers();
     vi.setSystemTime(now);
@@ -255,11 +255,18 @@ describe('JourneyAnimator isWaiting', () => {
     animator.update([running(0)]);
     animator.position('9', now);
     const before = animator.peek('9', now)!.along;
-    // +3 min: about 2.5 km behind, under the slide-back distance, so the pill just stands.
+    // +3 min (2 after the model's minute of optimism): the model is now about 1.7 km behind the pill
     animator.update([running(3)]);
-    animator.position('9', now + 1000);
-    expect(animator.peek('9', now + 1000)!.along).toBeCloseTo(before, 0);
-    expect(animator.isWaiting('9', now + 1000)).toBe(true);
+    const target = animator.target('9', now)!;
+    expect(before - target).toBeGreaterThan(1500);
+    for (let s = 1; s <= 12; s += 1) {
+      animator.position('9', now + s * 1000);
+    }
+    const after = animator.peek('9', now + 12_000)!.along;
+    // back near where it belongs within a few seconds, not standing where it was
+    expect(after).toBeLessThan(before - 1200);
+    expect(Math.abs(after - animator.target('9', now + 12_000)!)).toBeLessThan(300);
+    expect(animator.isWaiting('9', now + 12_000)).toBe(false);
     expect(animator.reportedDelay('9')).toBe(180);
   });
 });
@@ -451,6 +458,52 @@ describe('past the last ZSR estimate the train runs 10% quicker than its timetab
       { index: 1, arr: 1860, dep: 1860 },
     ])!;
     expect(journey.stops[1].arr).toBe(t0 + 1200 + 1860);
+  });
+});
+
+describe('a pill ahead of the model rolls on but stops at the next station', () => {
+  // Leaves A at t0, stands at B (20 km) from t0+1200 to t0+1500, ends at C (40 km).
+  const t0 = 1_800_000_000;
+  const raw = {
+    n: '3',
+    sig: 'creep',
+    line: encodePolyline([
+      { lat: 48.0, lng: 17.0 },
+      { lat: 48.5, lng: 17.0 },
+    ]),
+    ok: true,
+    at: [0, 20000, 40000] as Array<number | null>,
+    stops: [
+      [0, null, t0, 0, 1],
+      [20000, t0 + 1200, t0 + 1500, 1, 1],
+      [40000, t0 + 2700, null, 2, 1],
+    ] as Array<[number, number | null, number | null, number, number?]>,
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it('creeps up to the station and waits there for the model', () => {
+    const start = (t0 + 1000) * 1000;
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const animator = new JourneyAnimator();
+    animator.setJourneys(new Map([['3', buildJourney(raw)!]]));
+    animator.update([{ trainNumber: '3', delayMinutes: 0, rosterOrderCurrentStation: 0, departureConfirmed: true }]);
+    animator.position('3', start);
+    // ZSR's estimate says 12 s later: the model falls ~200 m back, too little to slide the pill back
+    animator.setEstimate('3', 12);
+    animator.update([{ trainNumber: '3', delayMinutes: 0, rosterOrderCurrentStation: 0, departureConfirmed: true }]);
+    const begun = animator.peek('3', start)!.along;
+    let shown = 0;
+    let moved = false;
+    for (let s = 1; s <= 240; s += 1) {
+      animator.position('3', start + s * 1000);
+      shown = animator.peek('3', start + s * 1000)!.along;
+      if (s === 5) moved = shown > begun;
+      expect(shown).toBeLessThanOrEqual(20000 + 3);
+    }
+    expect(moved).toBe(true);
+    expect(shown).toBeGreaterThan(begun + 100);
   });
 });
 

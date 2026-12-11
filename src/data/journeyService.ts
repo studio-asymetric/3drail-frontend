@@ -39,6 +39,8 @@ export interface Journey {
   at: Array<number | null>;
   /** Stretches run by replacement bus: metres along the line, start to end. */
   bus: Array<[number, number]>;
+  /** ZSR's expected delays ahead, refreshed by the proxy every few minutes (see estimatedJourney). */
+  est?: DelayEstimate[];
   ok: boolean;
 }
 
@@ -65,8 +67,14 @@ const EASE_SECONDS = 2.5;
 const EASE_MAX_SPEED = 45;
 /** Gaps larger than this are jumped instead of eased (e.g. after a long pause). */
 const SNAP_METERS = 6000;
-/** A target this far behind the shown position is applied; smaller ones wait in place. */
-const BACKTRACK_METERS = 4000;
+/** A pill shown ahead of the model moves on at this share of the train's speed until it is caught up. */
+const AHEAD_CREEP_SHARE = 0.35;
+/**
+ * A target this far behind the shown position (a raised delay) slides the pill back onto it, over a
+ * few seconds; smaller gaps roll on slowly until the model catches up (AHEAD_CREEP_SHARE). Pausing
+ * the pill on open track instead read as a broken map.
+ */
+const BACKTRACK_METERS = 250;
 /** With live GPS a train drawn this far ahead of its fix is pulled back, and may run no further ahead of it. */
 const LIVE_BACKTRACK_METERS = 150;
 const LIVE_MAX_LEAD_METERS = 900;
@@ -244,6 +252,8 @@ type RawJourney = {
   line: string;
   /** [metres along, arrival, departure, index in ZSR's list, kind code (0 pass, 1 stop, 2 wait)] */
   stops: Array<[number, number | null, number | null, number, number?]>;
+  /** ZSR's expected delay at the stops ahead: [index in ZSR's list, at arrival (s), at departure (s)]. */
+  est?: Array<[number, number, number]>;
   at?: Array<number | null>;
   ok: boolean;
 };
@@ -327,7 +337,21 @@ export function buildJourney(raw: RawJourney): Journey | null {
     }
   }
   const runs = runsOf(stops);
-  return { train: raw.n, sig: raw.sig, lat, lng, cum, stops, sched, runs, at: raw.at ?? [], bus: raw.bus ?? [], ok: raw.ok };
+  const est = raw.est?.map(([index, arr, dep]) => ({ index, arr, dep }));
+  return {
+    train: raw.n,
+    sig: raw.sig,
+    lat,
+    lng,
+    cum,
+    stops,
+    sched,
+    runs,
+    at: raw.at ?? [],
+    bus: raw.bus ?? [],
+    ...(est && est.length > 0 ? { est } : {}),
+    ok: raw.ok,
+  };
 }
 
 /** Runs between the places the train stands (see Journey.runs). */
@@ -843,7 +867,8 @@ export class JourneyAnimator {
 
   /** The journey on ZSR's estimated times, when the train has them. */
   private estimatedFor(train: string, journey: Journey): Journey | null {
-    const profile = this.profiles.get(train);
+    // the open train's own list (refreshed every 20 s) beats the shared one in the journeys payload
+    const profile = this.profiles.get(train) ?? journey.est;
     if (!profile) {
       return null;
     }
@@ -1102,9 +1127,9 @@ export class JourneyAnimator {
   }
 
   /**
-   * True when the drawn train stands still only because the model is waiting: it is shown
-   * further on than timetable + delay allows (a raised delay), or held at its last reported
-   * spot until the next report. Not true for a normal timetable stop.
+   * True when the drawn train stands still only because the model is waiting: held at its last
+   * reported spot until the next report (timetable + delay put it behind that report). Not true for
+   * a normal timetable stop, nor for a pill that is being moved back onto its new position.
    */
   isWaiting(train: string, nowMs = Date.now()): boolean {
     const journey = this.journeys.get(train);
@@ -1118,9 +1143,6 @@ export class JourneyAnimator {
     const target = this.target(train, nowMs);
     if (target == null) {
       return false;
-    }
-    if (state.shownAlong != null && state.shownAlong > target + 30) {
-      return true;
     }
     // Timetable + delay puts it behind the last report: it stands there until that catches up.
     const grace = state.unconfirmed ? UNCONFIRMED_GRACE_SECONDS : 0;
@@ -1230,6 +1252,17 @@ export class JourneyAnimator {
     } else if (gap > 0) {
       // closing a gap on the timetable: quickly, but never faster than a train can run
       shown += Math.min(gap * Math.min(1, dt / EASE_SECONDS), EASE_MAX_SPEED * dt);
+    } else if (gap < -1 && !state.live) {
+      // A little ahead of where the train should be (a raised delay, or opening it swapped the
+      // feed's delay for ZSR's estimates): keep rolling, slower than the train, so the model
+      // catches up, instead of a pill that stands still and looks stuck (Ex 615). Never on through
+      // a stop the train is due to stand at.
+      const pace = Math.max(0, (this.target(train, nowMs + 1000) ?? target) - target);
+      const stop = journey.stops.find((item) => item.kind !== 'pass' && item.along > target + STOP_AHEAD_METERS);
+      const limit = stop ? stop.along : Infinity;
+      if (shown < limit) {
+        shown = Math.min(limit, shown + pace * AHEAD_CREEP_SHARE * dt);
+      }
     }
     state.shownAlong = shown;
     return pointAtAlong(journey, shown);

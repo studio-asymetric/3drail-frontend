@@ -23,10 +23,35 @@ function detectLite(): boolean {
 
 export const LITE_MODE = detectLite();
 
-const deviceRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+/**
+ * Pixel ratio for the map and the train canvas, read fresh each time: it changes when the window
+ * moves to another monitor or the page is zoomed (a value read once at load left the map blurry).
+ */
+export function renderPixelRatio(): number {
+  const device = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  return Math.min(device, LITE_MODE ? 1.5 : 2);
+}
 
-/** Pixel ratio for the map and the train canvas. */
-export const RENDER_PIXEL_RATIO = Math.min(deviceRatio, LITE_MODE ? 1.5 : 2);
+/** The ratio at load (for readouts); the map and canvases use renderPixelRatio(). */
+export const RENDER_PIXEL_RATIO = renderPixelRatio();
+
+/** Calls `onChange` whenever the screen's pixel ratio changes; returns the unsubscribe. */
+export function watchPixelRatio(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) {
+    return () => undefined;
+  }
+  let query: MediaQueryList | null = null;
+  const listen = () => {
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    query.addEventListener('change', fire, { once: true });
+  };
+  const fire = () => {
+    listen();
+    onChange();
+  };
+  listen();
+  return () => query?.removeEventListener('change', fire);
+}
 
 /** Shortest gap between train-position refreshes when zoomed in (ms). */
 export const TRAIN_FRAME_MS = LITE_MODE ? 66 : 40;
