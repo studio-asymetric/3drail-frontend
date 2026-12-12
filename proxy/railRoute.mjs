@@ -34,7 +34,8 @@ const DETOUR_SLACK_METERS = 3500;
 
 // 2: lines that cut through each other next to where they join are not welded (Vinohrady).
 // 3: two straight lines crossing sharply on a shared vertex are not a junction (Vinohrady).
-export const ROUTE_ALGORITHM_VERSION = 3;
+// 4, 5: a long there-and-back that ends at a stop (a station on a dead-end spur: Horná Štubňa) is kept.
+export const ROUTE_ALGORITHM_VERSION = 5;
 
 function metersPerLng(lat) {
   return LNG_METERS_AT_EQUATOR * Math.cos((lat * Math.PI) / 180);
@@ -841,21 +842,46 @@ function makeScratch(graph) {
   };
 }
 
-/** Remove there-and-back excursions (A → … → A) left at snap points. */
-function despike(points) {
+/** A there-and-back longer than this is a real reversal (a station on a dead-end spur), not a snap artefact. */
+const REVERSAL_KEEP_METERS = 60;
+
+/** The tip of a long reversal must be this close to a stop of the train to count as a real one. */
+const REVERSAL_STOP_METERS = 40;
+
+/**
+ * Remove there-and-back excursions (A → … → A) left at snap points. A long one whose tip is at a
+ * stop of the train is the train really running into a spur and back out (Horná Štubňa), so it
+ * stays; every other one is a snapping artefact and goes, as before.
+ */
+function despike(points, stops = []) {
   const out = [];
-  points.forEach((point) => {
+  const near = (a, b) => distanceMeters(a[0], a[1], b[0], b[1]) < 1.5;
+  points.forEach((point, index) => {
     const last = out[out.length - 1];
     if (last && Math.abs(last[0] - point[0]) < 1e-6 && Math.abs(last[1] - point[1]) < 1e-6) {
       return;
     }
     const beforeLast = out[out.length - 2];
-    if (
-      beforeLast &&
-      distanceMeters(beforeLast[0], beforeLast[1], point[0], point[1]) < 1.5
-    ) {
-      out.pop();
-      return;
+    if (beforeLast && near(beforeLast, point)) {
+      // how far the train went out along the way it now comes back by
+      let depth = 0;
+      while (
+        index + depth < points.length &&
+        out.length - 2 - depth >= 0 &&
+        near(points[index + depth], out[out.length - 2 - depth])
+      ) {
+        depth += 1;
+      }
+      let length = 0;
+      for (let k = out.length - 1 - depth; k < out.length - 1; k += 1) {
+        length += distanceMeters(out[k][0], out[k][1], out[k + 1][0], out[k + 1][1]);
+      }
+      const tip = out[out.length - 1];
+      const atStop = stops.some((stop) => distanceMeters(tip[0], tip[1], stop.lat, stop.lng) <= REVERSAL_STOP_METERS);
+      if (length <= REVERSAL_KEEP_METERS || !atStop) {
+        out.pop();
+        return;
+      }
     }
     out.push(point);
   });
@@ -865,10 +891,16 @@ function despike(points) {
 /**
  * Trace a train through its stations.
  * @param waypoints [{lat, lng}] in travel order
+ * @param options.stopPoints the points where the train really stops (default: the waypoints), the only
+ *   places a long there-and-back is kept
  * @returns {{ segments: number[][][], hops: string[], stats: object }}
  *   segments: polylines of [lat, lng]; hops: per input hop 'ok' | 'gap' | 'skip'
  */
-export function traceRoute(graph, waypoints, { detourRatio = DETOUR_RATIO, detourSlack = DETOUR_SLACK_METERS } = {}) {
+export function traceRoute(
+  graph,
+  waypoints,
+  { detourRatio = DETOUR_RATIO, detourSlack = DETOUR_SLACK_METERS, stopPoints = waypoints } = {}
+) {
   const scratch = graph.scratch ?? (graph.scratch = makeScratch(graph));
   const stops = waypoints.map((point) => ({ point, candidates: snapCandidates(graph, point) }));
   const hops = new Array(Math.max(0, waypoints.length - 1)).fill('gap');
@@ -900,7 +932,7 @@ export function traceRoute(graph, waypoints, { detourRatio = DETOUR_RATIO, detou
       stateIndex = state.back;
     }
     pieces.reverse();
-    const line = despike(pieces.flat());
+    const line = despike(pieces.flat(), stopPoints);
     if (line.length >= 2) {
       segments.push(line);
     }

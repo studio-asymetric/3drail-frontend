@@ -156,7 +156,9 @@ export async function traceLegs(guides, cacheDir, load = loadVectorTile) {
       }
     });
   }
-  const result = traceRoute(graph, waypoints, { detourRatio: 1.4, detourSlack: 400 });
+  // the waypoints run along the legs; only the leg ends are stations
+  const stopPoints = guides.flatMap((guide) => [guide[0], guide[guide.length - 1]]).map((p) => ({ lat: p[0], lng: p[1] }));
+  const result = traceRoute(graph, waypoints, { detourRatio: 1.4, detourSlack: 400, stopPoints });
   const traced = result.segments.flatMap((segment) => densify(segment, SPLIT_STEP_METERS));
   let cursor = 0;
   let skipped = 0;
