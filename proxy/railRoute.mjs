@@ -16,6 +16,8 @@ const LNG_METERS_AT_EQUATOR = 111_320;
 // Connectivity repair (run once at build time).
 const T_JOIN_METERS = 60;
 const T_JOIN_HEADING = 65;
+/** A dead end this close (m) to another line is joined to it whichever way it points (Horná Štubňa: 16 m). */
+const T_JOIN_ANY_HEADING_METERS = 17;
 const END_BRIDGE_METERS = 450;
 const END_BRIDGE_HEADING = 32;
 const AHEAD_BRIDGE_METERS = 220;
@@ -35,7 +37,8 @@ const DETOUR_SLACK_METERS = 3500;
 // 2: lines that cut through each other next to where they join are not welded (Vinohrady).
 // 3: two straight lines crossing sharply on a shared vertex are not a junction (Vinohrady).
 // 4, 5: a long there-and-back that ends at a stop (a station on a dead-end spur: Horná Štubňa) is kept.
-export const ROUTE_ALGORITHM_VERSION = 5;
+// 6: a crossing whose one line joins through a 1 m jog is still a crossing (the Horná Štubňa flyover).
+export const ROUTE_ALGORITHM_VERSION = 6;
 
 function metersPerLng(lat) {
   return LNG_METERS_AT_EQUATOR * Math.cos((lat * Math.PI) / 180);
@@ -96,6 +99,9 @@ const CROSSING_MIN_DEGREES = 35;
 const CROSSING_GROUP_DEGREES = 20;
 /** How far from straight (degrees) a line may bend through the crossing vertex. */
 const CROSSING_STRAIGHT_SLACK = 25;
+
+/** An edge this short (m) is a jog between two ways meeting, not a direction of travel. */
+const JOG_METERS = 4;
 
 /** Drop repeated points and a spike folded back at either end; [] for tiny loops. `keepShort` (raw OSM) keeps every way whole. */
 function cleanWayGeometry(geometry, keepShort = false) {
@@ -262,6 +268,7 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
   // to Nové Mesto and the Nové Mesto - Rača line cross at 48 degrees on a shared vertex, and
   // routes to Trnava turned onto the flyover there.
   let crossingsSplit = 0;
+  const splitCrossings = () => {
   const baseNodes = lat.length;
   for (let node = 0; node < baseNodes; node += 1) {
     const edges = adjacency[node];
@@ -271,7 +278,16 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     // directions out of the vertex, edges within a few degrees taken as one (doubled tracks)
     const groups = [];
     edges.forEach((edge) => {
-      const heading = bearing(lat[node], lng[node], lat[edge.to], lng[edge.to]);
+      // A jog of a metre or two (two ways whose ends do not quite coincide) says nothing about
+      // which way the line goes: take the direction it leaves the jog in. Bridge Horná Štubňa: the
+      // arc joins the tunnel loop across the main line through a 1 m jog.
+      let heading = bearing(lat[node], lng[node], lat[edge.to], lng[edge.to]);
+      if (edge.weight < JOG_METERS && adjacency[edge.to].length === 2) {
+        const beyond = adjacency[edge.to].find((item) => item.to !== node);
+        if (beyond) {
+          heading = bearing(lat[edge.to], lng[edge.to], lat[beyond.to], lng[beyond.to]);
+        }
+      }
       const group = groups.find((item) => angleBetween(item.heading, heading) <= CROSSING_GROUP_DEGREES);
       if (group) {
         group.edges.push(edge);
@@ -322,6 +338,8 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     });
     crossingsSplit += 1;
   }
+  };
+  splitCrossings();
 
   // Segment grid. Long segments cover every cell their bounding box touches.
   const grid = new Map();
@@ -480,6 +498,9 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     welds += 1;
   }
 
+  // The welds above can add the short jog that makes a vertex a crossing (see JOG_METERS).
+  splitCrossings();
+
   // --- Connectivity repair at dead ends ---------------------------------
   const outwardHeading = (node) => {
     const neighbor = adjacency[node][0]?.to;
@@ -518,7 +539,7 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
         return;
       }
       const toward = bearing(lat[node], lng[node], hit.lat, hit.lng);
-      if (hit.distance > 15 && angleBetween(heading, toward) > T_JOIN_HEADING) {
+      if (hit.distance > T_JOIN_ANY_HEADING_METERS && angleBetween(heading, toward) > T_JOIN_HEADING) {
         return;
       }
       const score = hit.distance;
