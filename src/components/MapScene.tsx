@@ -210,6 +210,7 @@ const COARSE_RAIL_LAYERS = ['main', 'branch', 'side'].flatMap((kind) => [
 ]);
 const HOLD_FADE_MS = 400;
 const HOLD_ENGAGE_MS = 700;
+const STATION_HIDE_MS = 3000;
 const HOLD_RELEASE_MS = 250;
 /** A tile that failed is asked for again after these waits (MapLibre never retries one itself). */
 const TILE_RETRY_MS = [4000, 12000, 40000];
@@ -263,13 +264,7 @@ function createCoarseRailHold(map: MapLibreMap) {
     saved.clear();
   };
 
-  const missing = () => {
-    if (!map.getSource('basemap')) {
-      return false;
-    }
-    if (!map.isSourceLoaded('basemap')) {
-      return true;
-    }
+  const failedInView = () => {
     if (failed.size === 0) {
       return false;
     }
@@ -281,12 +276,45 @@ function createCoarseRailHold(map: MapLibreMap) {
     }
     return false;
   };
+  const unloaded = () => Boolean(map.getSource('basemap')) && !map.isSourceLoaded('basemap');
+  const missing = () => Boolean(map.getSource('basemap')) && (unloaded() || failedInView());
+
+  // Station plans belong to the detailed map: without its tiles they would float on nothing. They
+  // go only when a tile failed or the tiles stay missing for a while, not at every tile load
+  // (zooming out loads tiles all the time, and the plans would blink).
+  let loadingSince = 0;
+  let stationsHidden = false;
+  let stationTimer = 0;
+  const updateStations = () => {
+    window.clearTimeout(stationTimer);
+    stationTimer = 0;
+    if (!unloaded()) {
+      loadingSince = 0;
+    } else if (!loadingSince) {
+      loadingSince = Date.now();
+    }
+    const waited = loadingSince ? Date.now() - loadingSince : 0;
+    const hide = failedInView() || waited >= STATION_HIDE_MS;
+    if (loadingSince && !hide) {
+      stationTimer = window.setTimeout(updateStations, STATION_HIDE_MS - waited + 20);
+    }
+    if (hide === stationsHidden) {
+      return;
+    }
+    stationsHidden = hide;
+    for (const id of STATION_SHAPE_LAYERS) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', hide ? 'none' : 'visible');
+      }
+    }
+  };
 
   // Tiles come and go all the time while the map moves; changing layers on every flip made zooming
   // lag. The hold only changes once the state has stayed the same for a moment.
   let settleTimer = 0;
   let settling: boolean | null = null;
   const update = () => {
+    updateStations();
     if (!map.getLayer('rails-simplified-main-fill')) {
       return;
     }
@@ -310,12 +338,6 @@ function createCoarseRailHold(map: MapLibreMap) {
       return;
     }
     holding = hold;
-    // station plans belong to the detailed map: without its tiles they would float on nothing
-    for (const id of [...STATION_SHAPE_LAYERS, 'station-building-label']) {
-      if (map.getLayer(id)) {
-        map.setLayoutProperty(id, 'visibility', hold ? 'none' : 'visible');
-      }
-    }
     if (!hold) {
       release();
       return;
@@ -370,11 +392,13 @@ function createCoarseRailHold(map: MapLibreMap) {
       settling = null;
       saved.clear();
       holding = false;
+      stationsHidden = false; // the layers were rebuilt, shown
       update();
     },
     stop() {
       window.clearTimeout(retryTimer);
       window.clearTimeout(settleTimer);
+      window.clearTimeout(stationTimer);
       map.off('sourcedataloading', onData);
       map.off('sourcedata', onData);
       map.off('error', onError);
@@ -1232,7 +1256,6 @@ const STATION_SHAPE_LAYERS = [
   'station-platform-fill',
 ];
 const STATION_SHAPE_MIN_ZOOM = 14.6;
-const STATION_BUILDING_LABEL_ZOOM = 15.6;
 
 function addStationShapeLayers(map: MapLibreMap, theme: MapTheme = 'light') {
   const colors = STATION_SHAPE_COLORS[theme === 'light' ? 'light' : 'dark'];
@@ -1642,8 +1665,22 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     'text-font': labelFont,
     'text-field': ['case', ['==', ['get', 'hideLabel'], true], '', ['coalesce', ['get', 'name'], '']],
     'text-size': ['interpolate', ['linear'], ['zoom'], STATION_DOT_MIN_ZOOM, 10, 12.8, 10.5, 14, 12, 16, 13],
-    'text-anchor': 'left' as const,
-    'text-offset': [1.15, 0],
+    // a station in a building has its dot in the building's middle, with the name just below it
+    // (the same label, so it never blinks out and back in)
+    'text-anchor': [
+      'step',
+      ['zoom'],
+      'left',
+      STATION_SHAPE_MIN_ZOOM,
+      ['case', ['==', ['get', 'onBuilding'], true], 'top', 'left'],
+    ] as ExpressionSpecification,
+    'text-offset': [
+      'step',
+      ['zoom'],
+      ['literal', [1.15, 0]],
+      STATION_SHAPE_MIN_ZOOM,
+      ['case', ['==', ['get', 'onBuilding'], true], ['literal', [0, 0.9]], ['literal', [1.15, 0]]],
+    ] as ExpressionSpecification,
     'text-optional': true,
     'text-padding': 6,
     'text-max-width': 8,
@@ -1660,21 +1697,6 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     ['boolean', ['feature-state', 'hover'], false],
     0,
     1,
-  ];
-
-  // Where a station building carries the name, the point label fades out as the building's takes over.
-  const mainLabelOpacity: ExpressionSpecification = [
-    'interpolate',
-    ['linear'],
-    ['zoom'],
-    STATION_DOT_MIN_ZOOM,
-    0,
-    STATION_DOT_MIN_ZOOM + STATION_FADE_ZOOM,
-    hideLabelWhenHovered,
-    STATION_BUILDING_LABEL_ZOOM,
-    hideLabelWhenHovered,
-    STATION_BUILDING_LABEL_ZOOM + 0.5,
-    ['case', ['==', ['get', 'onBuilding'], true], 0, hideLabelWhenHovered],
   ];
 
   // Stops of one name that lie apart share one light pill behind their dots: the halo, stretched
@@ -1781,30 +1803,8 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
       minzoom: STATION_DOT_MIN_ZOOM,
       filter: ['==', ['get', 'rank'], rank],
       layout: { ...labelLayout, 'text-size': rankTextSize[rank] },
-      paint: { ...labelPaint, 'text-opacity': mainLabelOpacity },
+      paint: { ...labelPaint, 'text-opacity': stationFade(hideLabelWhenHovered) },
     });
-  });
-  // At a station building the name is drawn on the building instead (from zoom 15.6).
-  upsertLayer({
-    id: 'station-building-label',
-    type: 'symbol',
-    source: 'station-shapes',
-    minzoom: STATION_BUILDING_LABEL_ZOOM,
-    filter: ['==', ['get', 'kind'], 'building-name'],
-    layout: {
-      'text-font': labelFont,
-      'text-field': ['get', 'name'],
-      'text-anchor': 'top',
-      'text-offset': [0, 0.9],
-      'text-size': ['interpolate', ['linear'], ['zoom'], 15.6, 11, 18, 15],
-      'text-max-width': 7,
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
-    },
-    paint: {
-      ...labelPaint,
-      'text-opacity': ['interpolate', ['linear'], ['zoom'], 15.6, 0, 16.1, 1],
-    },
   });
   labelRanks.forEach(([rank, name]) => {
     upsertLayer({
