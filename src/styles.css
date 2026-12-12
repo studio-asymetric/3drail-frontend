@@ -801,6 +801,9 @@ body,
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
+  align-self: stretch;
+  padding: 0 19px;
+  cursor: text;
 }
 
 .chrome__search-dismiss {
@@ -819,10 +822,11 @@ body,
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 256px;
+  width: 224px;
   height: var(--chrome-control-height);
   min-height: var(--chrome-control-height);
-  padding: 0 19px;
+  /* no padding here: it sits inside the bar, so a click on it still starts typing */
+  padding: 0;
   border-radius: var(--ui-radius);
   /* Near-opaque instead of a live blur: backdrop-filter re-blurred the map under it on
      every map frame. */
@@ -830,7 +834,18 @@ body,
   color: #f0f0f0;
   cursor: text;
   z-index: 2;
-  transition: background-color var(--dur) var(--ease);
+  transition:
+    background-color var(--dur) var(--ease),
+    width 220ms var(--ease);
+}
+
+/* Slightly wider under the pointer and while it is in use (desktop only). */
+@media (hover: hover) and (min-width: 1101px) {
+  .chrome__search:hover,
+  .chrome__search:focus-within,
+  .chrome__search.is-open {
+    width: 246px;
+  }
 }
 
 .chrome__search:hover,

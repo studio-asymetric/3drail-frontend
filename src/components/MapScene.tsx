@@ -11,7 +11,7 @@ import {
 } from 'maplibre-gl';
 // The worker as its own file (was inlined as an ~800 kB string in the main bundle).
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Point } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Coordinate, GtfsDataset } from '../data/gtfsParser';
 import {
@@ -72,6 +72,8 @@ import { PILL_HEIGHT, TrainCanvasLayer } from './trainCanvas';
 import { screenProjection } from '../data/screenProjection';
 import { PERF_HUD, perfAdd, startPerfHud } from '../perfHud';
 import { fetchSlovakiaOutline } from '../data/slovakiaOutlineService';
+import { fetchStationShapes, loadedStationShapes } from '../data/stationShapesService';
+import { anchorStationsToBuildings } from '../data/stationBuildings';
 import type { TransitStop } from '../data/transitStops';
 import { groupStations } from '../data/stationGroups';
 import { REGION, REGION_ID } from '../region';
@@ -196,6 +198,190 @@ const DETAIL_RAIL_FADE: ExpressionSpecification = ['interpolate', ['linear'], ['
 const TRAM_DETAIL_FADE: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.7, 16, 0.95];
 /** The simplified tram tracks: faint from afar, full in the city, gone once the detailed ones are in. */
 const TRAM_SIMPLIFIED_FADE: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 11.8, 0.4, 13, 0.6, 14, 0.6, 15, 0];
+
+/**
+ * Where the detailed rails of the tiles are not there yet (still loading, or the tile failed),
+ * our coarse rails stay drawn instead of fading out on the zoom. The layers take their usual fade
+ * back once every detailed tile in view is in.
+ */
+const COARSE_RAIL_LAYERS = ['main', 'branch', 'side'].flatMap((kind) => [
+  `rails-simplified-${kind}-casing`,
+  `rails-simplified-${kind}-fill`,
+]);
+const HOLD_FADE_MS = 400;
+const HOLD_ENGAGE_MS = 700;
+const HOLD_RELEASE_MS = 250;
+/** A tile that failed is asked for again after these waits (MapLibre never retries one itself). */
+const TILE_RETRY_MS = [4000, 12000, 40000];
+
+function tileBounds(z: number, x: number, y: number) {
+  const n = 2 ** z;
+  const lng = (tx: number) => (tx / n) * 360 - 180;
+  const lat = (ty: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * ty) / n))) * 180) / Math.PI;
+  return { west: lng(x), east: lng(x + 1), north: lat(y), south: lat(y + 1) };
+}
+
+function createCoarseRailHold(map: MapLibreMap) {
+  const saved = new Map<string, { opacity: unknown; minzoom: number; maxzoom: number }>();
+  const failed = new Map<string, ReturnType<typeof tileBounds>>();
+  let holding = false;
+  let retryTimer = 0;
+  let retries = 0;
+
+  const retryFailed = () => {
+    retryTimer = 0;
+    if (failed.size === 0 || retries >= TILE_RETRY_MS.length) {
+      return;
+    }
+    retries += 1;
+    try {
+      // reloads the tiles that errored (and refreshes the others in place)
+      // (named `tileManagers` in MapLibre 6, `sourceCaches` before)
+      const style = (map as unknown as {
+        style?: Record<'tileManagers' | 'sourceCaches', Record<string, { reload?: (changed: boolean) => void }> | undefined>;
+      }).style;
+      (style?.tileManagers ?? style?.sourceCaches)?.basemap?.reload?.(true);
+    } catch {
+      // not available in this MapLibre: the coarse rails just stay
+    }
+    scheduleRetry();
+  };
+  const scheduleRetry = () => {
+    if (!retryTimer && retries < TILE_RETRY_MS.length) {
+      retryTimer = window.setTimeout(retryFailed, TILE_RETRY_MS[retries]);
+    }
+  };
+
+  const release = () => {
+    saved.forEach((original, id) => {
+      if (!map.getLayer(id)) {
+        return;
+      }
+      map.setPaintProperty(id, 'line-opacity', original.opacity as never);
+      map.setLayerZoomRange(id, original.minzoom, original.maxzoom);
+    });
+    saved.clear();
+  };
+
+  const missing = () => {
+    if (!map.getSource('basemap')) {
+      return false;
+    }
+    if (!map.isSourceLoaded('basemap')) {
+      return true;
+    }
+    if (failed.size === 0) {
+      return false;
+    }
+    const view = map.getBounds();
+    for (const box of failed.values()) {
+      if (box.east > view.getWest() && box.west < view.getEast() && box.north > view.getSouth() && box.south < view.getNorth()) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Tiles come and go all the time while the map moves; changing layers on every flip made zooming
+  // lag. The hold only changes once the state has stayed the same for a moment.
+  let settleTimer = 0;
+  let settling: boolean | null = null;
+  const update = () => {
+    if (!map.getLayer('rails-simplified-main-fill')) {
+      return;
+    }
+    const want = missing();
+    if (want === (settling ?? holding)) {
+      return;
+    }
+    window.clearTimeout(settleTimer);
+    if (want === holding) {
+      settling = null;
+      return;
+    }
+    settling = want;
+    settleTimer = window.setTimeout(() => {
+      settling = null;
+      apply(want);
+    }, want ? HOLD_ENGAGE_MS : HOLD_RELEASE_MS);
+  };
+  const apply = (hold: boolean) => {
+    if (!map.getLayer('rails-simplified-main-fill') || hold === holding) {
+      return;
+    }
+    holding = hold;
+    // station plans belong to the detailed map: without its tiles they would float on nothing
+    for (const id of [...STATION_SHAPE_LAYERS, 'station-building-label']) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', hold ? 'none' : 'visible');
+      }
+    }
+    if (!hold) {
+      release();
+      return;
+    }
+    for (const id of COARSE_RAIL_LAYERS) {
+      const layer = map.getLayer(id);
+      if (!layer) {
+        continue;
+      }
+      // the layer's own opacity at the strongest it ever is (its first stop), over every zoom
+      const opacity = map.getPaintProperty(id, 'line-opacity');
+      saved.set(id, { opacity, minzoom: layer.minzoom ?? 0, maxzoom: layer.maxzoom ?? 24 });
+      const stops = zoomInterpolateStops(opacity as number | ExpressionSpecification);
+      const full = stops && stops.length > 0 ? stops[0][1] : typeof opacity === 'number' ? opacity : 1;
+      map.setPaintProperty(id, 'line-opacity-transition', { duration: HOLD_FADE_MS, delay: 0 });
+      map.setPaintProperty(id, 'line-opacity', full);
+      map.setLayerZoomRange(id, layer.minzoom ?? 0, 24);
+    }
+  };
+
+  const onData = (event: { sourceId?: string; tile?: { tileID?: { canonical: { z: number; x: number; y: number } }; state?: string } }) => {
+    if (event.sourceId !== 'basemap') {
+      return;
+    }
+    const canonical = event.tile?.tileID?.canonical;
+    if (canonical && event.tile?.state === 'loaded') {
+      failed.delete(`${canonical.z}/${canonical.x}/${canonical.y}`);
+      if (failed.size === 0) {
+        retries = 0;
+      }
+    }
+    update();
+  };
+  const onError = (raw: unknown) => {
+    const event = raw as { sourceId?: string; tile?: { tileID?: { canonical: { z: number; x: number; y: number } } } };
+    const canonical = event.sourceId === 'basemap' ? event.tile?.tileID?.canonical : undefined;
+    if (canonical) {
+      failed.set(`${canonical.z}/${canonical.x}/${canonical.y}`, tileBounds(canonical.z, canonical.x, canonical.y));
+      scheduleRetry();
+      update();
+    }
+  };
+  map.on('sourcedataloading', onData);
+  map.on('sourcedata', onData);
+  map.on('error', onError);
+  map.on('moveend', update);
+  return {
+    update,
+    /** The layers were rebuilt (theme change): forget what was saved of the old ones. */
+    reset() {
+      window.clearTimeout(settleTimer);
+      settling = null;
+      saved.clear();
+      holding = false;
+      update();
+    },
+    stop() {
+      window.clearTimeout(retryTimer);
+      window.clearTimeout(settleTimer);
+      map.off('sourcedataloading', onData);
+      map.off('sourcedata', onData);
+      map.off('error', onError);
+      map.off('moveend', update);
+    },
+  };
+}
 
 function zoomInterpolateStops(expr: number | ExpressionSpecification): Array<[number, number]> | null {
   if (typeof expr === 'number') {
@@ -966,6 +1152,210 @@ function addTransitLayers(map: MapLibreMap, theme: MapTheme = 'light') {
   });
 }
 
+/**
+ * Station plans in the style of SBB's Trafimage: platforms as light grey strips with their number,
+ * the station building in slate blue-grey (as on SBB's Bern plan). They sit under the rails, so the tracks run across them.
+ */
+let latestStationCollection: FeatureCollection<Point> | null = null;
+
+/**
+ * Puts the stations and the station shapes on the map together: a building takes the name of the
+ * station in it, and that station then leaves its own label out (the building shows it).
+ */
+function publishStations(map: MapLibreMap, collection: FeatureCollection<Point> | null) {
+  if (collection) latestStationCollection = collection;
+  const stations = latestStationCollection;
+  if (!stations) return;
+  const shapes = loadedStationShapes();
+  // the server has named the buildings; stations of that name there move onto them
+  const anchors = shapes
+    ? anchorStationsToBuildings(
+        shapes,
+        stations.features.map((feature) => ({
+          id: String(feature.properties?.id ?? feature.id),
+          name: String(feature.properties?.name ?? ''),
+          lat: feature.geometry.coordinates[1],
+          lng: feature.geometry.coordinates[0],
+        }))
+      )
+    : new Map<string, [number, number]>();
+  const matched = new Set(anchors.keys());
+  // a station in a building has its dot in the middle of the building (stops drawn as one group stay)
+  const shown: FeatureCollection<Point> = {
+    ...stations,
+    features: stations.features.map((feature) => {
+      const id = String(feature.properties?.id ?? feature.id);
+      const anchor = feature.properties?.group ? undefined : anchors.get(id);
+      return {
+        ...feature,
+        properties: { ...feature.properties, onBuilding: matched.has(id) && !feature.properties?.group },
+        geometry: anchor ? { type: 'Point' as const, coordinates: [anchor[0], anchor[1]] } : feature.geometry,
+      };
+    }),
+  };
+  // the selected / hovered copies of a station must be where its dot is
+  stationFeatureById.clear();
+  shown.features.forEach((feature) => {
+    const id = String(feature.properties?.id ?? feature.id);
+    const list = stationFeatureById.get(id);
+    if (list) list.push(feature);
+    else stationFeatureById.set(id, [feature]);
+  });
+  setSourceData(map, 'stations', shown);
+}
+
+const STATION_SHAPE_COLORS = {
+  light: {
+    platform: '#f5f1ee',
+    platformEdge: '#dc9aa1',
+    building: '#a9b2c7',
+    buildingEdge: '#8d98b2',
+    ref: '#4a4340',
+    refHalo: 'rgba(255, 255, 255, 0.9)',
+  },
+  dark: {
+    platform: '#4b4745',
+    platformEdge: '#9c5a62',
+    building: '#47506b',
+    buildingEdge: '#6a769a',
+    ref: '#e6dfda',
+    refHalo: 'rgba(11, 13, 16, 0.9)',
+  },
+} as const;
+const STATION_SHAPE_LAYERS = [
+  'station-platform-ref',
+  'station-building-edge',
+  'station-building-fill',
+  'station-platform-line',
+  'station-platform-line-casing',
+  'station-platform-edge',
+  'station-platform-fill',
+];
+const STATION_SHAPE_MIN_ZOOM = 14.6;
+const STATION_BUILDING_LABEL_ZOOM = 15.6;
+
+function addStationShapeLayers(map: MapLibreMap, theme: MapTheme = 'light') {
+  const colors = STATION_SHAPE_COLORS[theme === 'light' ? 'light' : 'dark'];
+  if (!map.getSource('station-shapes')) {
+    map.addSource('station-shapes', { type: 'geojson', data: EMPTY_COLLECTION, tolerance: 0.1, buffer: 32 });
+  }
+  for (const id of STATION_SHAPE_LAYERS) {
+    if (map.getLayer(id)) map.removeLayer(id);
+  }
+  const fade = (to: number): ExpressionSpecification => [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    STATION_SHAPE_MIN_ZOOM,
+    0,
+    STATION_SHAPE_MIN_ZOOM + 0.9,
+    to,
+  ];
+  const isKind = (kind: string, geometry: 'Polygon' | 'LineString'): ExpressionSpecification => [
+    'all',
+    ['==', ['get', 'kind'], kind],
+    ['==', ['geometry-type'], geometry],
+  ];
+  map.addLayer({
+    id: 'station-platform-fill',
+    type: 'fill',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('platform', 'Polygon'),
+    paint: { 'fill-color': colors.platform, 'fill-opacity': fade(1) },
+  });
+  map.addLayer({
+    id: 'station-platform-edge',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('platform', 'Polygon'),
+    paint: {
+      'line-color': colors.platformEdge,
+      'line-opacity': fade(0.9),
+      'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.4, 18, 1],
+    },
+  });
+  // A platform drawn only as a line: a strip as wide as a platform is (about 4 m), with a thin edge.
+  const lineWidth = (extra: number): ExpressionSpecification => [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    15,
+    1.2 + extra,
+    16,
+    2.5 + extra,
+    17,
+    5 + extra,
+    18,
+    10 + extra,
+    19,
+    20 + extra,
+  ];
+  map.addLayer({
+    id: 'station-platform-line-casing',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('platform', 'LineString'),
+    layout: { 'line-cap': 'butt' },
+    paint: { 'line-color': colors.platformEdge, 'line-opacity': fade(0.9), 'line-width': lineWidth(1.6) },
+  });
+  map.addLayer({
+    id: 'station-platform-line',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('platform', 'LineString'),
+    layout: { 'line-cap': 'butt' },
+    paint: {
+      'line-color': colors.platform,
+      'line-opacity': fade(1),
+      'line-width': lineWidth(0),
+    },
+  });
+  map.addLayer({
+    id: 'station-building-fill',
+    type: 'fill',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('building', 'Polygon'),
+    paint: { 'fill-color': colors.building, 'fill-opacity': fade(1) },
+  });
+  map.addLayer({
+    id: 'station-building-edge',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: STATION_SHAPE_MIN_ZOOM,
+    filter: isKind('building', 'Polygon'),
+    paint: {
+      'line-color': colors.buildingEdge,
+      'line-opacity': fade(1),
+      'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.4, 18, 0.8],
+    },
+  });
+  map.addLayer({
+    id: 'station-platform-ref',
+    type: 'symbol',
+    source: 'station-shapes',
+    minzoom: 16.3,
+    filter: ['all', ['==', ['get', 'kind'], 'platform'], ['has', 'ref']],
+    layout: {
+      'text-field': ['get', 'ref'],
+      'text-font': stationLabelFont(map),
+      'text-size': ['interpolate', ['linear'], ['zoom'], 16.3, 10, 19, 13],
+      'text-allow-overlap': false,
+      'symbol-placement': 'point',
+    },
+    paint: {
+      'text-color': colors.ref,
+      'text-halo-color': colors.refHalo,
+      'text-halo-width': 1.4,
+      'text-opacity': ['interpolate', ['linear'], ['zoom'], 16.3, 0, 16.9, 1],
+    },
+  });
+}
+
 function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
   const {
     fill: fillColor,
@@ -1272,6 +1662,21 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
     1,
   ];
 
+  // Where a station building carries the name, the point label fades out as the building's takes over.
+  const mainLabelOpacity: ExpressionSpecification = [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    STATION_DOT_MIN_ZOOM,
+    0,
+    STATION_DOT_MIN_ZOOM + STATION_FADE_ZOOM,
+    hideLabelWhenHovered,
+    STATION_BUILDING_LABEL_ZOOM,
+    hideLabelWhenHovered,
+    STATION_BUILDING_LABEL_ZOOM + 0.5,
+    ['case', ['==', ['get', 'onBuilding'], true], 0, hideLabelWhenHovered],
+  ];
+
   // Stops of one name that lie apart share one light pill behind their dots: the halo, stretched
   // between them (about a circle when they are close).
   upsertLayer({
@@ -1376,8 +1781,30 @@ function addRailLayers(map: MapLibreMap, theme: MapTheme = 'light') {
       minzoom: STATION_DOT_MIN_ZOOM,
       filter: ['==', ['get', 'rank'], rank],
       layout: { ...labelLayout, 'text-size': rankTextSize[rank] },
-      paint: { ...labelPaint, 'text-opacity': stationFade(hideLabelWhenHovered) },
+      paint: { ...labelPaint, 'text-opacity': mainLabelOpacity },
     });
+  });
+  // At a station building the name is drawn on the building instead (from zoom 15.6).
+  upsertLayer({
+    id: 'station-building-label',
+    type: 'symbol',
+    source: 'station-shapes',
+    minzoom: STATION_BUILDING_LABEL_ZOOM,
+    filter: ['==', ['get', 'kind'], 'building-name'],
+    layout: {
+      'text-font': labelFont,
+      'text-field': ['get', 'name'],
+      'text-anchor': 'top',
+      'text-offset': [0, 0.9],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 15.6, 11, 18, 15],
+      'text-max-width': 7,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    },
+    paint: {
+      ...labelPaint,
+      'text-opacity': ['interpolate', ['linear'], ['zoom'], 15.6, 0, 16.1, 1],
+    },
   });
   labelRanks.forEach(([rank, name]) => {
     upsertLayer({
@@ -1856,7 +2283,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       bounds: INITIAL_VIEW,
       fitBoundsOptions: { padding: 24 },
       minZoom: 5.5,
-      maxZoom: 16,
+      maxZoom: 18,
       bearing: 0,
       pitch: 0,
       roll: 0,
@@ -1935,11 +2362,25 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     map.on('moveend', () => publishTrainMarkersRef.current());
     map.on('resize', () => fitViewBounds());
     map.once('load', () => fitViewBounds());
+    const coarseRailHold = createCoarseRailHold(map);
     const hydrateOverlay = () => {
       try {
         emphasizeRelief(map, themeRef.current);
         addTransitLayers(map, themeRef.current);
+        addStationShapeLayers(map, themeRef.current);
         addRailLayers(map, themeRef.current);
+        coarseRailHold.reset();
+        const shapes = loadedStationShapes();
+        if (shapes) {
+          setSourceData(map, 'station-shapes', shapes);
+        } else {
+          void fetchStationShapes().then((loaded) => {
+            if (loaded && !cancelled && map.getSource('station-shapes')) {
+              setSourceData(map, 'station-shapes', loaded);
+              publishStations(map, null);
+            }
+          });
+        }
         setSourceData(map, 'transit-lines', transitLinesRef.current ?? EMPTY_COLLECTION);
       } catch (error) {
         console.error('Failed to add rail layers', error);
@@ -2158,6 +2599,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       trainCanvasRef.current?.destroy();
       trainCanvasRef.current = null;
       trainMarkersRef.current.clear();
+      coarseRailHold.stop();
       map.remove();
       mapRef.current = null;
       mapReadyRef.current = false;
@@ -2762,7 +3204,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       if (list) list.push(feature);
       else stationFeatureById.set(id, [feature]);
     });
-    setSourceData(map, 'stations', stationCollection);
+    publishStations(map, stationCollection);
     selectedStationRef.current = applyStationSelection(
       map,
       focusedStationIdRef.current,

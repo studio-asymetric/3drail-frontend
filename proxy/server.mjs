@@ -37,6 +37,8 @@ import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_
 import { createDetailRoutes } from './detailRoute.mjs';
 import { createStationStore } from './stationStore.mjs';
 import { createBorderStore } from './borderStore.mjs';
+import { createStationShapesStore } from './stationShapesStore.mjs';
+import { nameStationBuildings } from './stationBuildings.mjs';
 import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
@@ -446,6 +448,47 @@ const borderStore = createBorderStore({
   file: path.join(path.dirname(config.cacheFile), 'border.json'),
   log: logMessage,
 });
+
+const stationShapesStore = createStationShapesStore({
+  file: path.join(path.dirname(config.cacheFile), 'station-shapes.json'),
+  log: logMessage,
+});
+
+// The shapes with each station building named after its station. Worked out again only when
+// OpenStreetMap's shapes were refreshed or the station positions changed.
+let namedShapes = null; // { key, body }
+
+async function handleStationShapes(res) {
+  const shapes = await stationShapesStore.get();
+  if (!shapes) {
+    sendJson(res, 503, { error: 'station shapes not available yet' });
+    return;
+  }
+  try {
+    if (!stationsBody || stationsBody.version !== stationStore.version()) {
+      const version = stationStore.version();
+      stationsBody = { version, body: buildStationsBody() };
+    }
+    const key = `${shapes.fetchedAt}-${stationsBody.version}`;
+    if (namedShapes?.key !== key) {
+      const rows = JSON.parse(stationsBody.body).stations ?? [];
+      const stations = rows.map((row) => ({ name: row[1], lat: row[2], lng: row[3] }));
+      namedShapes = { key, body: JSON.stringify(nameStationBuildings(shapes.collection, stations)) };
+    }
+    sendCompressed(
+      res,
+      200,
+      namedShapes.body,
+      'application/geo+json; charset=utf-8',
+      { 'Cache-Control': 'public, max-age=3600' },
+      `station-shapes-${key}`
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logMessage(`Station shapes failed: ${message}`);
+    sendJson(res, 500, { error: message });
+  }
+}
 
 async function handleBorder(res) {
   const border = await borderStore.get();
@@ -2043,6 +2086,10 @@ const server = http.createServer(async (req, res) => {
       await handleBorder(res);
       return;
     }
+    if (mode === 'station-shapes') {
+      await handleStationShapes(res);
+      return;
+    }
     if (mode === 'disruptions') {
       await handleDisruptions(res);
       return;
@@ -2071,6 +2118,7 @@ server.listen(port, '0.0.0.0', () => {
   console.log(`3D Railmap proxy listening on http://0.0.0.0:${port}`);
   warmupNetworkPack();
   void borderStore.get();
+  void stationShapesStore.get();
   setTimeout(warmupRouteGraph, 2_000);
   scheduleJourneySync();
 });

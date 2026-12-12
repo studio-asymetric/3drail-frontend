@@ -19,6 +19,7 @@ tmp
 proxy/journeys.json
 proxy/stations.json
 proxy/border.json
+proxy/station-shapes.json
 proxy/detail-legs.json
 proxy/journeys.json.tmp
 proxy/stop-memory.json
