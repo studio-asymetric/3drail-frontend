@@ -1042,6 +1042,9 @@ body,
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+  /* Room for the live dot's pulse ring: it sits on the left edge when its line wraps. */
+  padding-inline: 12px;
+  margin-inline: -12px;
 }
 
 .dock__nav {
@@ -2553,6 +2556,8 @@ body,
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
+    padding-inline: 12px;
+    margin-inline: -12px;
   }
 
   .dock--mobile-interactive .dock__sheet-main {
