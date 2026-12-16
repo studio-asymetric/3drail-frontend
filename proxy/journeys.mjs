@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { encodePolyline, ROUTE_ALGORITHM_VERSION, traceRoute } from './railRoute.mjs';
 import { classifyStops } from './trainDetail.mjs';
+import { legsOf, spliceLegs } from './legChecks.mjs';
 
 /** Stop kind codes sent to browsers: 0 runs through, 1 passenger stop, 2 operational wait (crossing). */
 const KIND_CODE = { pass: 0, stop: 1, wait: 2 };
@@ -296,6 +297,7 @@ export function createJourneyStore({
   fetchDetail,
   classify = (train, stops) => classifyStops(stops),
   onStops = () => undefined,
+  legChecks = null,
 }) {
   let graph = null;
   /** sig -> { line: [[lat,lng]], encoded, cum, located: (number|null)[], hops, tracedAt } */
@@ -381,6 +383,22 @@ export function createJourneyStore({
     return points;
   };
 
+  /** Put the known leg corrections into a route and queue its other legs for checking. */
+  const checkRoute = (route, points) => {
+    if (!legChecks || route.line.length < 2) {
+      return false;
+    }
+    const spliced = spliceLegs(points, route.line, route.located, legChecks.fix);
+    if (spliced) {
+      route.line = spliced.line;
+      route.located = spliced.located;
+      route.cum = cumulative(route.line);
+      route.encoded = encodePolyline(route.line);
+    }
+    legChecks.add(legsOf(points, route.line, route.located));
+    return Boolean(spliced);
+  };
+
   const traceJourney = (sig, points) => {
     const result = traceRoute(graph, points);
     // Keep the longest traced piece; stops outside it are left unplaced.
@@ -401,6 +419,7 @@ export function createJourneyStore({
       tracedAt: Date.now(),
     };
     routes.set(sig, route);
+    checkRoute(route, points);
     return route;
   };
 
@@ -470,12 +489,37 @@ export function createJourneyStore({
   return {
     load,
 
+    /** New corrections have arrived: put them into the routes that run those legs. */
+    applyLegChecks() {
+      let changed = 0;
+      live.forEach((entry) => {
+        const route = routeFor(entry.sig);
+        if (route && checkRoute(route, entry.points)) {
+          changed += 1;
+        }
+      });
+      if (changed > 0) {
+        payloadCache = null;
+        save();
+      }
+      return changed;
+    },
+
     setGraph(nextGraph) {
       if (graph === nextGraph) {
         return;
       }
       const firstGraph = graph === null;
       graph = nextGraph;
+      // routes stored from the last run have their legs queued here
+      if (firstGraph) {
+        live.forEach((entry) => {
+          const route = routeFor(entry.sig);
+          if (route) {
+            checkRoute(route, entry.points);
+          }
+        });
+      }
       if (!firstGraph) {
         routes.clear();
       }
@@ -507,6 +551,7 @@ export function createJourneyStore({
           return;
         }
         const sig = journeySignature(points);
+        const before = live.has(train);
         seen.add(train);
         const order = Number(item.OrderCurrentStation);
         live.set(train, {
@@ -520,6 +565,8 @@ export function createJourneyStore({
         if (graph && !routes.has(sig)) {
           traceJourney(sig, points);
           traced += 1;
+        } else if (graph && !before && routes.has(sig)) {
+          checkRoute(routeFor(sig), points);
         }
         if (delayChanged(train)) {
           // its expected times are out of date: fetch them next

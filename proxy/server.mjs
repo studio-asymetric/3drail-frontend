@@ -34,7 +34,8 @@ import {
   traceRoute,
 } from './railRoute.mjs';
 import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_URL } from './cpStationBoard.mjs';
-import { createDetailRoutes } from './detailRoute.mjs';
+import { createDetailRoutes, createTraceWorker } from './detailRoute.mjs';
+import { createLegChecks } from './legChecks.mjs';
 import { createStationStore } from './stationStore.mjs';
 import { createBorderStore } from './borderStore.mjs';
 import { createStationShapesStore } from './stationShapesStore.mjs';
@@ -518,8 +519,24 @@ const journeyStore = createJourneyStore({
   onStops: (train, stops, points) => stationStore.observe(train, stops, points),
   file: path.join(path.dirname(config.cacheFile), 'journeys.json'),
   log: logMessage,
+  legChecks: {
+    fix: (key) => legChecks.fix(key),
+    add: (legs) => legChecks.add(legs),
+  },
   fetchDetail: async (train) => (await fetchTrainDetailStops(train)).stops,
   classify: (train, stops) => classifyStops(stops, gtfsCallsFor(train), stopKindsFor(train)),
+});
+// Every leg of the coarse routes is checked once against the detailed tracks, in the background.
+// its tiles are often not cached yet, so a batch gets longer than a route someone is waiting for
+const checkWorker = createTraceWorker(config.osmCacheDir, 240_000);
+const legChecks = createLegChecks({
+  file: path.join(path.dirname(config.cacheFile), 'leg-checks.json'),
+  run: (guides, ends) => checkWorker({ guides, ends }),
+  onFixed: (keys) => {
+    detailRoutes.forget(keys);
+    journeyStore.applyLegChecks();
+  },
+  log: logMessage,
 });
 journeyStore.load();
 

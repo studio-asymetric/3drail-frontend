@@ -1,13 +1,15 @@
 /** Traces detailed legs off the main thread: building the track graph takes a second or two. */
 import { parentPort } from 'node:worker_threads';
-import { traceLegs } from './detailLegs.mjs';
+import { checkLegs, traceLegs } from './detailLegs.mjs';
 
 // the tile parser logs every tile it reads
 console.log = () => undefined;
 
-parentPort.on('message', async ({ id, guides, cacheDir }) => {
+// with `ends` (the stops of each leg) the legs are checked, without them they are traced in detail
+parentPort.on('message', async ({ id, guides, ends, cacheDir }) => {
   try {
-    parentPort.postMessage({ id, legs: await traceLegs(guides, cacheDir) });
+    const legs = ends ? await checkLegs(guides, ends, cacheDir) : await traceLegs(guides, cacheDir);
+    parentPort.postMessage({ id, legs });
   } catch (error) {
     parentPort.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
   }

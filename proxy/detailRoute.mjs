@@ -35,38 +35,13 @@ function slice(line, cum, from, to) {
   return out;
 }
 
-export function createDetailRoutes({ file, cacheDir, log = () => undefined, trace }) {
-  /** leg key -> [[lat, lng]], or 0 when the leg keeps the coarse line */
-  const legs = new Map();
-  const building = new Map();
+/** One worker thread tracing on the detailed tracks; stopped when it has been idle for a while. */
+export function createTraceWorker(cacheDir, timeoutMs = 90_000) {
   let worker = null;
   let idleTimer = null;
-  let saveTimer = null;
-  let queue = Promise.resolve();
   let jobId = 0;
 
-  try {
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved?.v === FORMAT) saved.legs.forEach(([k, v]) => legs.set(k, v));
-  } catch {
-    // first start
-  }
-
-  const save = () => {
-    if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      try {
-        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ v: FORMAT, legs: [...legs] }));
-        fs.renameSync(`${file}.tmp`, file);
-      } catch (error) {
-        log(`Detail legs save failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }, SAVE_DELAY_MS);
-    saveTimer.unref?.();
-  };
-
-  const inWorker = (guides) =>
+  return (job) =>
     new Promise((resolve, reject) => {
       clearTimeout(idleTimer);
       worker ??= new Worker(new URL('./detailWorker.mjs', import.meta.url));
@@ -96,14 +71,49 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
       };
       const onError = (error) => drop(error);
       const onExit = () => drop(new Error('detail worker stopped'));
-      const limit = setTimeout(() => drop(new Error('detail trace timed out')), 90_000);
+      const limit = setTimeout(() => drop(new Error('detail trace timed out')), timeoutMs);
       used.on('message', onMessage);
       used.on('error', onError);
       used.on('exit', onExit);
-      used.postMessage({ id, guides, cacheDir });
+      used.postMessage({ ...job, id, cacheDir });
     });
+}
 
-  const run = trace ?? inWorker;
+export function createDetailRoutes({ file, cacheDir, log = () => undefined, trace }) {
+  /** leg key -> [[lat, lng]], or 0 when the leg keeps the coarse line */
+  const legs = new Map();
+  const building = new Map();
+  let saveTimer = null;
+  let queue = Promise.resolve();
+  let inWorker = null;
+
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved?.v === FORMAT) saved.legs.forEach(([k, v]) => legs.set(k, v));
+  } catch {
+    // first start
+  }
+
+  const save = () => {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      try {
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ v: FORMAT, legs: [...legs] }));
+        fs.renameSync(`${file}.tmp`, file);
+      } catch (error) {
+        log(`Detail legs save failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }, SAVE_DELAY_MS);
+    saveTimer.unref?.();
+  };
+
+  const run =
+    trace ??
+    ((guides) => {
+      inWorker ??= createTraceWorker(cacheDir);
+      return inWorker({ guides });
+    });
 
   /**
    * `points`: ZSR's points of the route; `line`: its coarse line ([lat, lng]); `located`: metres
@@ -183,6 +193,11 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
         pending.finally(() => building.delete(sig)).catch(() => undefined);
       }
       return pending;
+    },
+    /** Drop legs whose coarse line has changed, so they are traced again. */
+    forget(keys) {
+      keys.forEach((k) => legs.delete(k));
+      save();
     },
     size: () => legs.size,
   };

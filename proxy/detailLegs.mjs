@@ -83,11 +83,11 @@ function tileOf([lat, lng]) {
   ];
 }
 
-/** The tracks in the tiles along the guide (and a little to the sides of it). */
-async function tracksAlong(guide, cacheDir, load) {
+/** The tracks in the tiles along the guide (and `aside` to the sides of it, 1 = some 180 m). */
+async function tracksAlong(guide, cacheDir, load, aside = 1) {
   const tiles = new Map();
   for (const p of densify(guide, 150)) {
-    for (const [dy, dx] of [[0, 0], [0.0016, 0], [-0.0016, 0], [0, 0.0024], [0, -0.0024]]) {
+    for (const [dy, dx] of [[0, 0], [0.0016, 0], [-0.0016, 0], [0, 0.0024], [0, -0.0024]].map(([a, b]) => [a * aside, b * aside])) {
       const [x, y] = tileOf([p[0] + dy, p[1] + dx]);
       tiles.set(`${x}/${y}`, [x, y]);
     }
@@ -171,5 +171,54 @@ export async function traceLegs(guides, cacheDir, load = loadVectorTile) {
     skipped = 0;
     cursor = cut.next;
     return simplify(cut.piece, SIMPLIFY_METERS);
+  });
+}
+
+/** How far to the sides of the coarse legs the check looks for tracks (a loop can swing wide). */
+const CHECK_ASIDE = 2.5;
+/** A detailed trace this close (m) to the coarse leg all along agrees with it. */
+const AGREE_METERS = 220;
+/** A trace much shorter or longer than the coarse leg is not believed. */
+const CHECK_MIN_LENGTH = 0.8;
+const CHECK_MAX_LENGTH = 1.35;
+
+const farthest = (line, from) => densify(line, 50).reduce((max, p) => Math.max(max, distanceToLine(p, from)), 0);
+
+/**
+ * The coarse legs checked against the detailed tracks: each is traced from stop to stop with no
+ * help from the coarse line. `guides` as for traceLegs, `ends`: the two stops of each leg as
+ * [[lat, lng], [lat, lng]]. One entry per leg: null when the detailed tracks give no believable
+ * trace, else { stray, ratio, line } where `line` is set only when the two disagree. Returns
+ * null for the whole batch when a tile could not be read: it is checked again later.
+ */
+export async function checkLegs(guides, ends, cacheDir, load = loadVectorTile) {
+  const whole = guides.flatMap((guide, i) => (i === 0 ? guide : guide.slice(1)));
+  let missing = false;
+  const careful = async (...args) => {
+    // the tile server is slow now and then: ask a second time before giving up
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const tile = await load(...args);
+        if (tile.ok !== false) return tile;
+      } catch {
+        // timed out
+      }
+    }
+    missing = true;
+    return { ways: [], ok: false };
+  };
+  const ways = await tracksAlong(whole, cacheDir, careful, CHECK_ASIDE);
+  if (missing) return null;
+  const graph = buildRouteGraph(ways, { keepShort: true });
+  return guides.map((guide, i) => {
+    const stops = ends[i].map((p) => ({ lat: p[0], lng: p[1] }));
+    const result = traceRoute(graph, stops);
+    if (result.segments.length !== 1 || result.hops.some((hop) => hop !== 'ok')) return null;
+    const line = result.segments[0];
+    if (meters(line[0], ends[i][0]) > END_METERS * 2 || meters(line[line.length - 1], ends[i][1]) > END_METERS * 2) return null;
+    const ratio = lineLength(line) / Math.max(1, lineLength(guide));
+    if (ratio < CHECK_MIN_LENGTH || ratio > CHECK_MAX_LENGTH) return null;
+    const stray = Math.max(farthest(line, guide), farthest(guide, line));
+    return { stray: Math.round(stray), ratio, line: stray > AGREE_METERS ? simplify(line, SIMPLIFY_METERS) : null };
   });
 }
