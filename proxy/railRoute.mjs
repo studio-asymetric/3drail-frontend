@@ -38,7 +38,8 @@ const DETOUR_SLACK_METERS = 3500;
 // 3: two straight lines crossing sharply on a shared vertex are not a junction (Vinohrady).
 // 4, 5: a long there-and-back that ends at a stop (a station on a dead-end spur: Horná Štubňa) is kept.
 // 6: a crossing whose one line joins through a 1 m jog is still a crossing (the Horná Štubňa flyover).
-export const ROUTE_ALGORITHM_VERSION = 6;
+// 7: the detailed tracks of a route prefer the line to spurs, sidings and yards (Polomka).
+export const ROUTE_ALGORITHM_VERSION = 7;
 
 function metersPerLng(lat) {
   return LNG_METERS_AT_EQUATOR * Math.cos((lat * Math.PI) / 180);
@@ -206,7 +207,11 @@ class MinHeap {
  * those integers. Geometry is never moved to a grid. `keepShort` keeps the tiny ways of raw
  * OpenStreetMap data (bridges, switch pieces): without them a line falls apart.
  */
-export function buildRouteGraph(ways, { keepShort = false } = {}) {
+/**
+ * `serviceFactor`: how much longer a track tagged spur, siding, yard or crossover counts than it is
+ * (the ways carry `service`), so a route prefers the line unless the other way is far shorter.
+ */
+export function buildRouteGraph(ways, { keepShort = false, serviceFactor = 1 } = {}) {
   const startedAt = Date.now();
   const lat = [];
   const lng = [];
@@ -248,13 +253,15 @@ export function buildRouteGraph(ways, { keepShort = false } = {}) {
     adjacency[right] = adjacency[right].filter((edge) => edge.to !== left);
   };
 
-  const cleaned = ways.map((way) => cleanWayGeometry(way.geometry ?? [], keepShort)).filter((line) => line.length >= 2);
-  cleaned.forEach((geometry) => {
+  const cleaned = ways
+    .map((way) => ({ geometry: cleanWayGeometry(way.geometry ?? [], keepShort), factor: way.service ? serviceFactor : 1 }))
+    .filter((way) => way.geometry.length >= 2);
+  cleaned.forEach(({ geometry, factor }) => {
     let previous = -1;
     geometry.forEach((point) => {
       const current = nodeFor(point.lat, point.lng);
       if (previous >= 0 && previous !== current) {
-        link(previous, current, distanceMeters(lat[previous], lng[previous], lat[current], lng[current]));
+        link(previous, current, distanceMeters(lat[previous], lng[previous], lat[current], lng[current]) * factor);
         segments.push({ a: previous, b: current, alive: true });
       }
       previous = current;

@@ -71,7 +71,7 @@ function railTags(properties) {
   return tags;
 }
 
-function waysFromTile(buffer, zoom, tileX, tileY) {
+function waysFromTile(buffer, zoom, tileX, tileY, keepService = false) {
   let data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b) {
     data = zlib.gunzipSync(data);
@@ -96,6 +96,8 @@ function waysFromTile(buffer, zoom, tileX, tileY) {
         type: 'way',
         id: (tileX * 100000 + tileY) * 1000 + index * 10 + ringIndex,
         tags: railTags(feature.properties),
+        // spur, siding, yard, crossover: not the line itself (the routes prefer the line)
+        ...(keepService && feature.properties.service ? { service: String(feature.properties.service) } : {}),
         geometry: ring.map((point) => pointToLatLng(zoom, tileX, tileY, layer.extent, point)),
       });
     });
@@ -103,8 +105,9 @@ function waysFromTile(buffer, zoom, tileX, tileY) {
   return ways;
 }
 
-export async function loadVectorTile(cacheDir, zoom, tileX, tileY, _apiKey) {
-  const file = path.join(cacheDir, `ofmrail_${zoom}_${tileX}_${tileY}.json`);
+export async function loadVectorTile(cacheDir, zoom, tileX, tileY, _apiKey, { service = false } = {}) {
+  // tiles read with the service kind of each track are kept apart from the plain ones
+  const file = path.join(cacheDir, `ofmrail_${zoom}${service ? 's' : ''}_${tileX}_${tileY}.json`);
   if (fs.existsSync(file)) {
     try {
       return { ways: JSON.parse(fs.readFileSync(file, 'utf8')), ok: true };
@@ -117,7 +120,7 @@ export async function loadVectorTile(cacheDir, zoom, tileX, tileY, _apiKey) {
     return { ways: [], ok: false };
   }
   try {
-    const ways = waysFromTile(asset.buffer, zoom, tileX, tileY);
+    const ways = waysFromTile(asset.buffer, zoom, tileX, tileY, service);
     fs.writeFileSync(file, JSON.stringify(ways));
     return { ways, ok: true };
   } catch (error) {

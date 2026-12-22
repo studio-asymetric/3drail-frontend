@@ -4,6 +4,11 @@
  * A leg that does not trace cleanly keeps the coarse line, so the result never has gaps.
  */
 import { loadVectorTile } from './maptilerRails.mjs';
+
+/** The tiles with the service kind of each track, which the routes here weigh (see SERVICE_FACTOR). */
+const loadDetailTile = (cacheDir, zoom, x, y) => loadVectorTile(cacheDir, zoom, x, y, undefined, { service: true });
+/** A spur, siding or yard counts this many times its length: the line is preferred. */
+const SERVICE_FACTOR = 3;
 import { buildRouteGraph, traceRoute } from './railRoute.mjs';
 
 const ZOOM = 14;
@@ -140,9 +145,9 @@ function cutLeg(traced, guide, cursor, skipped) {
  * `guides`: the coarse lines of consecutive legs ([lat, lng] arrays, each starting where the one
  * before ends). Returns one entry per leg: the detailed line, or null to keep the coarse one.
  */
-export async function traceLegs(guides, cacheDir, load = loadVectorTile, passes = []) {
+export async function traceLegs(guides, cacheDir, load = loadDetailTile, passes = []) {
   const whole = guides.flatMap((guide, i) => (i === 0 ? guide : guide.slice(1)));
-  const graph = buildRouteGraph(await tracksAlong(whole, cacheDir, load), { keepShort: true });
+  const graph = buildRouteGraph(await tracksAlong(whole, cacheDir, load), { keepShort: true, serviceFactor: SERVICE_FACTOR });
   const waypoints = [];
   for (const guide of guides) {
     // every leg boundary is a waypoint, with others in between on long legs
@@ -195,7 +200,7 @@ const farthest = (line, from) => densify(line, 50).reduce((max, p) => Math.max(m
  * trace, else { stray, ratio, line } where `line` is set only when the two disagree. Returns
  * null for the whole batch when a tile could not be read: it is checked again later.
  */
-export async function checkLegs(guides, ends, cacheDir, load = loadVectorTile) {
+export async function checkLegs(guides, ends, cacheDir, load = loadDetailTile) {
   const whole = guides.flatMap((guide, i) => (i === 0 ? guide : guide.slice(1)));
   let missing = false;
   const careful = async (...args) => {
@@ -213,7 +218,7 @@ export async function checkLegs(guides, ends, cacheDir, load = loadVectorTile) {
   };
   const ways = await tracksAlong(whole, cacheDir, careful, CHECK_ASIDE);
   if (missing) return null;
-  const graph = buildRouteGraph(ways, { keepShort: true });
+  const graph = buildRouteGraph(ways, { keepShort: true, serviceFactor: SERVICE_FACTOR });
   return guides.map((guide, i) => {
     const stops = ends[i].map((p) => ({ lat: p[0], lng: p[1] }));
     const result = traceRoute(graph, stops);

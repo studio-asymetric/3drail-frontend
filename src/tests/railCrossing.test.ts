@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM module from the proxy, no type declarations
-import { buildRouteGraph } from '../../proxy/railRoute.mjs';
+import { buildRouteGraph, traceRoute } from '../../proxy/railRoute.mjs';
 
 /** Metres to degrees around 48.18 N. */
 const M_LAT = 1 / 110_574;
@@ -73,5 +73,36 @@ describe('rail graph: lines that cut through each other', () => {
     const branchStart = nodeAt(graph, 1, 0);
     expect(graph.adjacency[branchStart].length).toBeGreaterThan(1);
     expect(linked(graph, branchStart, nodeAt(graph, 60, 200))).toBe(true);
+  });
+});
+
+describe('rail graph: spurs, sidings and yards', () => {
+  // from (0,0) to (1000,0) there are two ways: a siding straight across and the line, which
+  // bulges 150 m north; the line carries on both sides (a vertex every 50 m, so it is a real network)
+  const steps = (from: number, to: number, north: (e: number) => number): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    for (let e = from; e <= to; e += 50) out.push([e, north(e)]);
+    return out;
+  };
+  const bulge = (e: number) => (e <= 250 ? (e / 250) * 150 : e >= 750 ? ((1000 - e) / 250) * 150 : 150);
+  const ways = [
+    way(...steps(-3000, 0, () => 0)),
+    way(...steps(1000, 4000, () => 0)),
+    way(...steps(0, 1000, bulge)),
+    { ...way(...steps(0, 1000, () => 0)), service: 'siding' },
+  ];
+  const run = (options?: { serviceFactor: number }) => {
+    const graph = buildRouteGraph(ways, { keepShort: true, ...options });
+    const result = traceRoute(graph, [at(-2000, 0), at(3000, 0)]);
+    return result.segments[0] as Array<[number, number]>;
+  };
+  const northMost = (line: Array<[number, number]>) => Math.max(...line.map(([lat]) => (lat - 48.18) / M_LAT));
+
+  it('takes the shorter siding when nothing says otherwise', () => {
+    expect(northMost(run())).toBeLessThan(20);
+  });
+
+  it('prefers the line when sidings count more than their length', () => {
+    expect(northMost(run({ serviceFactor: 3 }))).toBeGreaterThan(100);
   });
 });
