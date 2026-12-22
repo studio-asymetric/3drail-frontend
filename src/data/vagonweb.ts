@@ -22,6 +22,19 @@ const CATEGORY: Record<string, string> = {
   rjx: 'RJX',
 };
 
+/**
+ * vagonWEB files coach orders by timetable year, and the number is the year the timetable ends
+ * in: 14.12.2025 - 12.12.2026 is "2026", the one from 13.12.2026 is "2027". A new timetable
+ * (GVD) starts on the second Sunday of December, so from then on the next year is the one.
+ */
+export function timetableYear(now: Date = new Date()): number {
+  const year = now.getFullYear();
+  const firstOfDecember = new Date(year, 11, 1).getDay();
+  const secondSunday = 1 + ((7 - firstOfDecember) % 7) + 7;
+  const changeover = new Date(year, 11, secondSunday);
+  return now >= changeover ? year + 1 : year;
+}
+
 const fold = (value: string) =>
   value
     .normalize('NFD')
@@ -31,7 +44,7 @@ const fold = (value: string) =>
 export function vagonwebTrainUrl(
   train: { trainType?: string; trainNumber: string; operator?: string },
   locale: AppLocale,
-  year = new Date().getFullYear()
+  year = timetableYear()
 ): string | null {
   const category = CATEGORY[fold(train.trainType ?? '').trim()];
   const number = String(train.trainNumber ?? '').trim();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { vagonwebTrainUrl } from '../data/vagonweb';
+import { timetableYear, vagonwebTrainUrl } from '../data/vagonweb';
 
 const ZSSK = 'Železničná spoločnosť Slovensko, a.s.';
 
@@ -28,5 +28,14 @@ describe('vagonwebTrainUrl', () => {
     expect(vagonwebTrainUrl({ trainType: 'Bus', trainNumber: '8', operator: ZSSK }, 'sk')).toBeNull();
     expect(vagonwebTrainUrl({ trainType: 'Os', trainNumber: '12a', operator: ZSSK }, 'sk')).toBeNull();
     expect(vagonwebTrainUrl({ trainType: 'Os', trainNumber: '12', operator: undefined }, 'sk')).toBeNull();
+  });
+
+  it('uses the timetable year: the new one starts on the second Sunday of December', () => {
+    expect(timetableYear(new Date(2026, 5, 1))).toBe(2026);
+    expect(timetableYear(new Date(2026, 11, 12, 23, 59))).toBe(2026);
+    expect(timetableYear(new Date(2026, 11, 13))).toBe(2027);
+    expect(timetableYear(new Date(2026, 11, 22))).toBe(2027);
+    expect(timetableYear(new Date(2025, 11, 13, 12))).toBe(2025);
+    expect(timetableYear(new Date(2025, 11, 14))).toBe(2026);
   });
 });
