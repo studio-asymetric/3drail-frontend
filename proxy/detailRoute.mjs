@@ -110,9 +110,9 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
 
   const run =
     trace ??
-    ((guides) => {
+    ((guides, passes) => {
       inWorker ??= createTraceWorker(cacheDir);
-      return inWorker({ guides });
+      return inWorker({ guides, passes });
     });
 
   /**
@@ -120,7 +120,7 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
    * along that line for each point (null when off it). Returns the detailed line and, for each
    * point, its vertex in it (`at`).
    */
-  const build = async ({ points, line, located }) => {
+  const build = async ({ points, line, located, passes = null }) => {
     const cum = [0];
     for (let i = 1; i < line.length; i += 1) cum.push(cum[i - 1] + meters(line[i - 1], line[i]));
     const stops = [];
@@ -132,7 +132,14 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
     const parts = [];
     for (let i = 1; i < stops.length; i += 1) {
       const [a, b] = [stops[i - 1], stops[i]];
-      parts.push({ key: `${key(points[a.index])}>${key(points[b.index])}`, guide: slice(line, cum, a.along, b.along) });
+      // a leg that ends at a point the train only runs through is traced for itself: the tip of a
+      // detour to it is not a reversal (the key carries a ~ then)
+      const pass = [passes?.[a.index] === true, passes?.[b.index] === true];
+      parts.push({
+        key: `${key(points[a.index])}${pass[0] ? '~' : ''}>${key(points[b.index])}${pass[1] ? '~' : ''}`,
+        guide: slice(line, cum, a.along, b.along),
+        pass,
+      });
     }
     // consecutive new legs are traced together, so they stay on one track
     let from = 0;
@@ -143,7 +150,10 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
       }
       let to = from;
       while (to < parts.length && !legs.has(parts[to].key) && to - from < 40) to += 1;
-      const traced = await run(parts.slice(from, to).map((part) => part.guide));
+      const traced = await run(
+        parts.slice(from, to).map((part) => part.guide),
+        parts.slice(from, to).map((part) => part.pass)
+      );
       traced.forEach((piece, i) => {
         legs.set(parts[from + i].key, piece ? piece.map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]) : 0);
       });
@@ -196,7 +206,12 @@ export function createDetailRoutes({ file, cacheDir, log = () => undefined, trac
     },
     /** Drop legs whose coarse line has changed, so they are traced again. */
     forget(keys) {
-      keys.forEach((k) => legs.delete(k));
+      keys.forEach((k) => {
+        legs.delete(k);
+        // the same leg traced with an end that is only run through
+        const [from, to] = k.split('>');
+        [`${from}~>${to}`, `${from}>${to}~`, `${from}~>${to}~`].forEach((variant) => legs.delete(variant));
+      });
       save();
     },
     size: () => legs.size,

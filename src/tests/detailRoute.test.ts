@@ -80,4 +80,41 @@ describe('detailed route', () => {
     await routes.get('b', input);
     expect(jobs).toBe(2);
   });
+
+  it('tells the tracer which leg ends are only run through, and keeps those legs apart', async () => {
+    const seen: boolean[][][] = [];
+    const routes = createDetailRoutes({
+      file: 'no-such-folder/legs.json',
+      cacheDir: 'no-such-folder',
+      trace: async (guides: number[][][], passes: boolean[][]) => {
+        seen.push(passes);
+        return guides.map(() => null);
+      },
+    });
+    const base = {
+      points: [
+        { lat: 48.0, lng: 17.0 },
+        { lat: 48.1, lng: 17.0 },
+        { lat: 48.2, lng: 17.0 },
+      ],
+      line: [
+        [48.0, 17.0],
+        [48.2, 17.0],
+      ],
+      located: [0, 11057, 22115],
+    };
+    await routes.get('stops', base);
+    await routes.get('runs-through', { ...base, passes: [false, true, false] });
+    // the same legs again with the middle point only run through: traced again, not taken from the first
+    expect(seen).toEqual([
+      [
+        [false, false],
+        [false, false],
+      ],
+      [
+        [false, true],
+        [true, false],
+      ],
+    ]);
+  });
 });

@@ -140,7 +140,7 @@ function cutLeg(traced, guide, cursor, skipped) {
  * `guides`: the coarse lines of consecutive legs ([lat, lng] arrays, each starting where the one
  * before ends). Returns one entry per leg: the detailed line, or null to keep the coarse one.
  */
-export async function traceLegs(guides, cacheDir, load = loadVectorTile) {
+export async function traceLegs(guides, cacheDir, load = loadVectorTile, passes = []) {
   const whole = guides.flatMap((guide, i) => (i === 0 ? guide : guide.slice(1)));
   const graph = buildRouteGraph(await tracksAlong(whole, cacheDir, load), { keepShort: true });
   const waypoints = [];
@@ -157,7 +157,11 @@ export async function traceLegs(guides, cacheDir, load = loadVectorTile) {
     });
   }
   // the waypoints run along the legs; only the leg ends are stations
-  const stopPoints = guides.flatMap((guide) => [guide[0], guide[guide.length - 1]]).map((p) => ({ lat: p[0], lng: p[1] }));
+  // (not those the train only runs through: a detour to one of those is no reversal)
+  const stopPoints = guides
+    .flatMap((guide, i) => [passes?.[i]?.[0] ? null : guide[0], passes?.[i]?.[1] ? null : guide[guide.length - 1]])
+    .filter(Boolean)
+    .map((p) => ({ lat: p[0], lng: p[1] }));
   const result = traceRoute(graph, waypoints, { detourRatio: 1.4, detourSlack: 400, stopPoints });
   const traced = result.segments.flatMap((segment) => densify(segment, SPLIT_STEP_METERS));
   let cursor = 0;

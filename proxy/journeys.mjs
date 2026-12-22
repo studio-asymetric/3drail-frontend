@@ -719,11 +719,22 @@ export function createJourneyStore({
     /** What the detailed line of a running route is built from, or null. */
     detailInput(sig) {
       const route = routeFor(sig);
-      const entry = [...live.values()].find((item) => item.sig === sig);
+      const found = [...live.entries()].find(([, item]) => item.sig === sig);
+      const entry = found?.[1];
       if (!route || !entry || !route.line || route.line.length < 2) {
         return null;
       }
-      return { points: entry.points, line: route.line, located: route.located };
+      // Points the train runs through without stopping (a freight yard's own station): a train
+      // does not reverse there, so a detour to such a point is not kept in the detailed line.
+      const timetable = timetables.get(found[0]);
+      const kinds =
+        timetable && timetable.stops.length === entry.points.length
+          ? timetable.stops.every((stop) => stop.kind)
+            ? timetable.stops
+            : classify(found[0], timetable.stops)
+          : null;
+      const passes = kinds ? kinds.map((stop) => stop.kind === 'pass') : null;
+      return { points: entry.points, line: route.line, located: route.located, passes };
     },
 
     /** ETag of the current payload, so unchanged lists can be answered with 304. */
