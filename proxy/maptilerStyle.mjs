@@ -1,4 +1,6 @@
 import { slimTerrariumPng } from './demSlim.mjs';
+import { needsVersion, slimVectorTile, tileNeeds } from './tileSlim.mjs';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -241,8 +243,43 @@ function withFadeIns(style) {
   return style;
 }
 
+/**
+ * A layer whose opacity starts at 0 at some zoom is invisible below it: say so with a minzoom, so
+ * the map does not process it there and its data can stay out of those tiles.
+ */
+function withoutInvisible(style) {
+  style.layers.forEach((layer) => {
+    const stops = (FADE_OPACITY_PROPS[layer.type] ?? []).map((prop) => zoomStops(layer.paint?.[prop]));
+    if (stops.length === 0 || !stops.every((list) => list && list[0][1] === 0)) {
+      return;
+    }
+    let from = Infinity;
+    stops.forEach((list) => {
+      const shown = list.findIndex(([, value]) => value > 0);
+      from = Math.min(from, shown > 0 ? list[shown - 1][0] : Infinity);
+    });
+    if (Number.isFinite(from) && from > (layer.minzoom ?? 0)) {
+      layer.minzoom = from;
+    }
+  });
+  return style;
+}
+
+/** What the map needs of the vector tiles, and the version of that (it is part of their address). */
+let slimNeeds = null;
+function vectorNeeds() {
+  if (!slimNeeds) {
+    const needs = tileNeeds(withoutInvisible(withFadeIns(buildRailatlasStyle('light'))));
+    slimNeeds = { needs, version: needsVersion(needs) };
+  }
+  return slimNeeds;
+}
+
 export function railatlasStyle(theme = 'light') {
-  return withFadeIns(buildRailatlasStyle(theme));
+  const style = withoutInvisible(withFadeIns(buildRailatlasStyle(theme)));
+  // browsers keep the tiles for long: a style that needs more of them asks at a new address
+  style.sources.basemap.tiles = style.sources.basemap.tiles.map((url) => `${url}?v=${vectorNeeds().version}`);
+  return style;
 }
 
 function buildRailatlasStyle(theme = 'light') {
@@ -714,6 +751,39 @@ function upstreamUrl(pathname, cacheDir) {
     return `${TERRARIUM_ORIGIN}/${hill[1]}/${hill[2]}/${hill[3]}.png`;
   }
   return null;
+}
+
+/**
+ * A vector tile with only what the map draws, gzipped and kept on disk next to the full one (the
+ * route finder reads that). Null when there is no tile, or it cannot be read.
+ */
+export async function fetchSlimVectorTile(cacheDir, rawPath) {
+  const pathname = safeMaptilerPath(rawPath);
+  const match = pathname?.match(/^\/tiles\/v3\/(\d+)\/\d+\/\d+\.pbf$/);
+  if (!match) {
+    return null;
+  }
+  const { needs, version } = vectorNeeds();
+  const file = cacheFileForPath(cacheDir, pathname).replace(/\.pbf$/, `.${version}.pbf.gz`);
+  try {
+    const saved = await fs.promises.readFile(file);
+    if (saved.length > 0) {
+      return saved;
+    }
+  } catch {
+    // not made yet
+  }
+  const asset = await fetchMaptilerAsset(cacheDir, '', pathname);
+  if (!asset) {
+    return null;
+  }
+  try {
+    const gzipped = zlib.gzipSync(slimVectorTile(asset.buffer, Number(match[1]), needs), { level: 9 });
+    await fs.promises.writeFile(file, gzipped).catch(() => undefined);
+    return gzipped;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchMaptilerAsset(cacheDir, _apiKey, rawPath) {

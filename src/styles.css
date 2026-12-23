@@ -159,7 +159,19 @@ body,
 }
 
 .map-view-canvas.maplibregl-map {
-  background: #161616;
+  background: transparent; /* the shell's: the first drawing shows through until the map is up */
+}
+
+.map-view-canvas .maplibregl-canvas {
+  transition: opacity 0.35s var(--ease);
+}
+
+.booting .shell[data-theme] {
+  background: transparent;
+}
+
+.booting .map-view-canvas .maplibregl-canvas {
+  opacity: 0;
 }
 
 .map-view-canvas .maplibregl-canvas {
@@ -168,28 +180,42 @@ body,
   height: 100%;
 }
 
-.map-loading-overlay {
-  position: fixed;
+.map-progress {
+  position: absolute;
   inset: 0;
-  z-index: 12000;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: var(--chrome-inset, 16px);
-  /* A card in the corner, nothing more: the map can be panned and zoomed while things load. */
-  background: transparent;
-  transition: opacity 0.35s var(--ease), visibility 0.35s var(--ease);
+  z-index: 3;
   pointer-events: none;
+  transition: opacity 0.35s var(--ease) 0.2s, visibility 0.35s var(--ease) 0.2s;
 }
 
-.map-loading-overlay--hidden {
+.map-progress--done {
   opacity: 0;
   visibility: hidden;
 }
 
-.map-loading-overlay--visible {
-  opacity: 1;
-  visibility: visible;
+/* First load: a thin line along the top edge, over a map that can already be used. */
+.map-progress__line {
+  height: 3px;
+  overflow: hidden;
+}
+
+.map-progress__fill {
+  height: 100%;
+  background: currentColor;
+  transform-origin: left;
+  transition: transform 0.4s var(--ease);
+}
+
+/* Only when it takes long: what is still missing. */
+.map-progress__note {
+  position: absolute;
+  right: 10px;
+  bottom: 30px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: inherit;
+  font-size: 12px;
 }
 
 /* Small corner notices (position corrected, train finished, live data lost). */
@@ -315,101 +341,10 @@ body,
   }
 }
 
-.map-loading-card {
-  width: min(240px, calc(100vw - 32px));
-  padding: 14px 16px 12px;
-  border-radius: 12px;
-  background: var(--ui-bg-translucent);
-  border: 1px solid rgba(248, 250, 252, 0.16);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 10px 24px rgba(0, 2, 23, 0.38);
-  backdrop-filter: var(--ui-bg-translucent-backgrop-filter);
-}
-
-.map-loading-kicker {
-  color: var(--ui-muted);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.map-loading-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.map-loading-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #fff;
-  font-size: 14px;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  transition: opacity 0.25s var(--ease);
-}
-
-.map-loading-item--pending {
-  opacity: 0.62;
-}
-
-.map-loading-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-
-.map-loading-spinner {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  border-top-color: currentColor;
-  animation: map-loading-spin 0.8s linear infinite;
-}
-
 @keyframes map-loading-spin {
   to {
     transform: rotate(360deg);
   }
-}
-
-.map-loading-count {
-  align-self: flex-end;
-  color: var(--ui-muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  margin-top: -4px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .map-loading-spinner {
-    animation-duration: 2.4s;
-  }
-}
-
-.map-loading-bar {
-  width: 100%;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  overflow: hidden;
-}
-
-.map-loading-bar__progress {
-  height: 100%;
-  border-radius: inherit;
-  background: #ffffff;
-  transition: width 0.35s var(--ease);
 }
 
 .debug-toggle-btn {
@@ -482,7 +417,7 @@ body,
   height: 100svh;
   max-height: 100svh;
   overflow: hidden;
-  background: #000;
+  background: #292929; /* the map's own ground (dark) */
   color: #f4f4f4;
   --ui-card: #131313;
   --ui-muted: #8d8d8d;
@@ -504,7 +439,7 @@ body,
 }
 
 .shell[data-theme='light'] {
-  background: #b0b0b0;
+  background: #e5e5e5; /* the map's own ground, so nothing flashes while it loads */
   color: #111111;
   --ui-card: #f5f5f5;
   --ui-muted: #4d4d4d;
@@ -2758,12 +2693,6 @@ body,
   }
 }
 
-.shell[data-theme='light'] .map-loading-card {
-  background: rgba(245, 245, 245, 0.94);
-  border: 1px solid var(--ui-border);
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.1);
-}
-
 .shell[data-theme='light'] .chrome__brand,
 .shell[data-theme='light'] .chrome__tool,
 .shell[data-theme='light'] .chrome__search,
@@ -2773,23 +2702,6 @@ body,
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.65) inset,
     0 2px 14px rgba(0, 0, 0, 0.1);
-}
-
-.shell[data-theme='light'] .map-loading-item {
-  color: #1a1a1a;
-}
-
-.shell[data-theme='light'] .map-loading-spinner {
-  border-color: rgba(17, 17, 17, 0.2);
-  border-top-color: currentColor;
-}
-
-.shell[data-theme='light'] .map-loading-bar {
-  background: rgba(17, 17, 17, 0.14);
-}
-
-.shell[data-theme='light'] .map-loading-bar__progress {
-  background: #1a1a1a;
 }
 
 .shell[data-theme='light'] .chrome__brand,
@@ -2902,7 +2814,7 @@ body,
 }
 
 .shell[data-theme='light'] .map-view-canvas.maplibregl-map {
-  background: #e2e2e2;
+  background: transparent;
 }
 
 .shell[data-theme='light'] .map-view-canvas .maplibregl-canvas {

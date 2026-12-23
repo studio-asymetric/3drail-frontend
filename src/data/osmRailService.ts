@@ -132,7 +132,7 @@ export async function fetchSimplifiedNetwork(regionId?: string): Promise<OsmFetc
   try {
     for (let attempt = 0; attempt < 24; attempt += 1) {
       const response = await fetch(`/proxy/osm/network?mode=osm&level=network&v=12${regionId ? `&regions=${regionId}` : ''}`, {
-        cache: 'no-store',
+        // a region's pack comes with an ETag: asking again costs a 304
         headers: { Accept: 'application/octet-stream' },
       });
       if (response.status === 202) {

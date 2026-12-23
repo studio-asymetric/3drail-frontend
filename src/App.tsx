@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo
 import type { MapTheme, MapViewControls } from './components/MapScene';
 import { abbreviationSteps, shortStationName, townOf } from './data/placeName';
 import { applySeo } from './seo';
+import { earlyFetch } from './data/earlyFetch';
 import { vagonwebTrainUrl } from './data/vagonweb';
 import { DisruptionsPanel, describeDisruption } from './components/DisruptionsPanel';
 import { DockInfoPanel } from './components/DockInfoPanel';
@@ -416,7 +417,7 @@ async function fetchStationDataset(): Promise<GtfsDataset> {
   let response: Response | null = null;
   // A region still reading its timetable answers 202: ask again shortly.
   for (let attempt = 0; attempt < 24; attempt += 1) {
-    response = await fetch(`/proxy/stations?mode=stations&v=1${regionsQuery()}`);
+    response = await earlyFetch(`/proxy/stations?mode=stations&v=1${regionsQuery()}`);
     if (response.status !== 202) {
       break;
     }

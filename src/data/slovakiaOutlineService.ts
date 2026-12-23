@@ -1,6 +1,8 @@
 // Service to fetch Slovakia's country outline/border polygon
 // Uses Nominatim API to get administrative boundary (Overpass API removed due to timeouts)
 
+import { earlyFetch } from './earlyFetch';
+
 export interface SlovakiaOutlinePoint {
   lat: number;
   lng: number;
@@ -64,7 +66,7 @@ export async function fetchSlovakiaOutline(): Promise<SlovakiaOutline> {
 }
 
 async function fetchOutlineFromProxy(): Promise<SlovakiaOutline> {
-  const response = await fetch('/proxy/border?mode=border', { signal: AbortSignal.timeout(8000) });
+  const response = await earlyFetch('/proxy/border?mode=border', { signal: AbortSignal.timeout(8000) });
   if (!response.ok) {
     throw new Error(`Border: HTTP ${response.status}`);
   }

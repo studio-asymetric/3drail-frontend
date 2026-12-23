@@ -1,3 +1,4 @@
+import { earlyFetch } from './earlyFetch';
 import { decodePolyline } from './routeService';
 import { REGION_ID, regionsQuery } from '../region';
 
@@ -621,7 +622,7 @@ async function routesFor(tags: Record<string, string>, sigs: string[], signal?: 
 export async function fetchJourneys(signal?: AbortSignal): Promise<Map<string, Journey> | null> {
   // no-cache: the browser revalidates with the ETag and gets a 304 when nothing changed. `routes=tags`:
   // the timetables come with a tag per route line instead of the lines, which the browser keeps.
-  const response = await fetch(`/proxy/journeys?mode=journeys&v=2&routes=tags${regionsQuery()}`, {
+  const response = await earlyFetch(`/proxy/journeys?mode=journeys&v=2&routes=tags${regionsQuery()}`, {
     signal,
     cache: 'no-cache',
   });

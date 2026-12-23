@@ -12,6 +12,8 @@
     "preview": "vite preview",
     "proxy": "node proxy/server.mjs",
     "rails:close-holes": "node proxy/closeRailHoles.mjs",
+    "rails:display": "node scripts/buildRailDisplay.mjs",
+    "boot:sketch": "node scripts/buildBootSketch.mjs",
     "rails:rebuild": "node proxy/closeRailHoles.mjs --rebuild",
     "test": "vitest"
   },

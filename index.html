@@ -26,10 +26,44 @@
       } catch (error) {
         document.documentElement.dataset.bootTheme = 'light';
       }
+      // Ask for the first data now, while the app downloads: src/data/earlyFetch.ts hands the
+      // answers over. The addresses must be written exactly as the app asks for them.
+      (function (root) {
+        var region = (/^\/(pid|jmk)(\/|$)/i.exec(location.pathname) || [])[1];
+        var query = region ? '&regions=' + region.toLowerCase() + '&only=1' : '';
+        var early = (window.__early = {});
+        var ask = function (url, options) {
+          early[url] = fetch(url, options);
+          early[url].catch(function () {});
+        };
+        // these two only warm the browser's cache
+        var warm = function (url) {
+          fetch(url).then(function (response) { return response.arrayBuffer(); }).catch(function () {});
+        };
+        if (!window.fetch) return;
+        if (!region) {
+          root.classList.add('booting');
+          ask('/proxy/osm/rails?mode=osm&level=rails&v=1');
+          ask('/proxy/border?mode=border');
+        }
+        ask('/proxy/stations?mode=stations&v=1' + query);
+        ask('/proxy/journeys?mode=journeys&v=2&routes=tags' + query, { cache: 'no-cache' });
+        warm('/proxy/style?mode=style&theme=' + root.dataset.bootTheme);
+        [/*%BOOT_ASSETS%*/].forEach(warm);
+      })(document.documentElement);
     </script>
     <style>
-      html[data-boot-theme='light'],html[data-boot-theme='light'] body{background:#ebebeb}
+      html[data-boot-theme='light'],html[data-boot-theme='light'] body{background:#e5e5e5}
       html[data-boot-theme='dark'],html[data-boot-theme='dark'] body{background:#292929}
+      /* The first drawing (scripts/buildBootSketch.mjs), sized like the map's opening view: --s is
+         the map's scale in px per degree: the view with its 24px margin, not below zoom 5.5 or
+         the pan limits (MapScene.tsx). */
+      #boot-sketch{display:none;position:fixed;left:50%;top:50svh;--s:max(min((100vw - 48px)/6.33252,(100svh - 48px)/3.60901),64.356px,100vw/8.73252,100svh/6.18712);width:calc(6.33252*var(--s));height:calc(3.60901*var(--s));transform:translate(-50%,calc(-50% + max(0px,50svh - 3.0522*var(--s))));fill:none;stroke:#1a1a1a;stroke-linejoin:round;pointer-events:none;opacity:0;transition:opacity .35s .15s}
+      #boot-sketch path{vector-effect:non-scaling-stroke;stroke-width:1;opacity:.5}
+      #boot-sketch .b{stroke-width:2;opacity:.3}
+      html[data-boot-theme='dark'] #boot-sketch{stroke:#b5bcc5}
+      .js #boot-sketch{display:block}
+      .booting #boot-sketch{opacity:1}
       .seo-sheet{position:fixed;z-index:35;left:19px;bottom:16px;width:min(320px,calc(100vw - 280px));max-height:min(42vh,380px);margin:0;overflow:auto;border-radius:6px;background:#131313;color:#f4f4f4;box-shadow:0 8px 28px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif}
       html[data-boot-theme='light'] .seo-sheet,html[data-theme='light'] .seo-sheet{background:#f5f5f5;color:#111}
       .js .seo-sheet{display:none}
@@ -67,6 +101,7 @@
     <script type="application/ld+json">%SEO_JSONLD%</script>
   </head>
   <body>
+    %BOOT_SKETCH%
     <div id="root"></div>
     %SEO_MAIN%
     <noscript>

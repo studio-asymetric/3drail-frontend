@@ -54,7 +54,9 @@ import {
   type OsmGraph,
   type OsmPathResult,
 } from '../data/trainOsmMapper';
-import { closeRailGaps } from '../data/railStitch';
+import { prepareDisplayRails } from '../data/railDisplay';
+import { fetchDisplayRails } from '../data/displayRails';
+import { endBoot } from '../data/bootSketch';
 import { FOLLOW_FRAME_MS, LITE_MODE, TRAIN_FRAME_MS, renderPixelRatio, watchPixelRatio } from '../perf';
 import { decodePolyline, encodePolyline, fetchTrainRoute } from '../data/routeService';
 import {
@@ -78,14 +80,12 @@ import type { TransitStop } from '../data/transitStops';
 import { groupStations } from '../data/stationGroups';
 import { REGION, REGION_ID } from '../region';
 import {
-  clipWaysToOutline,
   isCoordinateInsideOutline,
   type LatLngPolygon,
 } from '../data/slovakiaClip';
 import { copyFor, type AppLocale } from '../i18n';
 import {
   EMPTY_COLLECTION,
-  classifyDisplayRails,
   mergeNearbyStations,
   pointsToCollection,
   railKind,
@@ -581,6 +581,12 @@ function splitRouteAt(
 }
 /** Longest the loading card waits for the train timetables before showing the map anyway. */
 const JOURNEYS_WAIT_MS = 12_000;
+/** Rails are in: how long the map may still wait for its ground before it is shown anyway. */
+const MAP_PAINT_WAIT_MS = 1_500;
+/** The first drawing never stays longer than this. */
+const BOOT_LIMIT_MS = 10_000;
+/** A load longer than this says what it is waiting for. */
+const SLOW_LOAD_MS = 5_000;
 /** A delay rise this big (s) on the open train is worth a notice if it stops the pill… */
 const DELAY_RISE_SECONDS = 60;
 /** …as long as the pill stops within this long of the rise (ms). */
@@ -921,7 +927,22 @@ function serializeOsmGraph(graph: OsmGraph): SerializedOsmGraph {
   return payload;
 }
 
+/**
+ * The relief is faint and by far the heaviest thing the map loads, so it waits until the rest of
+ * the map is on screen (showRelief): loaded alongside, it held the rails back by a second.
+ */
+let reliefWanted = false;
+function showRelief(map: MapLibreMap) {
+  reliefWanted = true;
+  if (!LITE_MODE && map.getLayer('background_relief')) {
+    map.setLayoutProperty('background_relief', 'visibility', 'visible');
+  }
+}
+
 function emphasizeRelief(map: MapLibreMap, theme: MapTheme) {
+  if (!reliefWanted && map.getLayer('background_relief')) {
+    map.setLayoutProperty('background_relief', 'visibility', 'none');
+  }
   if (LITE_MODE && map.getLayer('background_relief')) {
     // Hillshade is the heaviest layer to render; weak devices go without (no DEM tiles load).
     map.setLayoutProperty('background_relief', 'visibility', 'none');
@@ -2167,10 +2188,57 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     return true;
   }, []);
 
+  const applyRails = useCallback((display: OSMWay[], status: string) => {
+    osmWaysRef.current = new Map();
+    simplifiedWaysRef.current = display;
+    display.forEach((way) => osmWaysRef.current.set(way.id, way));
+    osmGraphRef.current = new Map();
+    // the side tracks the display marks are plain rail to the fallback route finder
+    pathfindingWaysRef.current = display
+      .map((way) => (way.tags.service ? { ...way, tags: { railway: way.tags.railway } } : way))
+      .filter(isPathfindingWay);
+    workerGraphPostedRef.current = false;
+    setOsmWayCount(display.length);
+    setTileLoadPlan({ total: 1, completed: 1 });
+    setOsmStatus({
+      tilesLoaded: display.length > 0 ? 1 : 0,
+      lastFetch: new Date().toLocaleTimeString(),
+      lastStatus: status,
+      loading: false,
+    });
+    const map = mapRef.current;
+    if (mapReadyRef.current && map) {
+      publishSimplifiedRails(map, display);
+    }
+  }, []);
+
+  // Slovakia's rails come ready to draw. Only when the server has none does the page prepare them
+  // itself, below (the region pages always do).
+  const [ownRails, setOwnRails] = useState(REGION_ID !== 'sk');
+  useEffect(() => {
+    if (REGION_ID !== 'sk') {
+      return undefined;
+    }
+    let cancelled = false;
+    void fetchDisplayRails().then((ways) => {
+      if (cancelled) {
+        return;
+      }
+      if (ways) {
+        applyRails(ways, 'network');
+      } else {
+        setOwnRails(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyRails]);
+
   useEffect(() => {
     let cancelled = false;
     const loadNetwork = async () => {
-      if (svgOutlinePolygons.length === 0) {
+      if (!ownRails || svgOutlinePolygons.length === 0) {
           return;
         }
       setOsmStatus((prev) => ({ ...prev, loading: true, lastStatus: 'loading' }));
@@ -2179,7 +2247,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       // Download, clip, stitch and classify in a worker: on the page this froze the UI for
       // about a second at startup. Falls back to doing it here if workers are unavailable.
       const prepared = await new Promise<
-        { display: OSMWay[]; pathfinding: OSMWay[]; meta?: OsmProxyMeta } | null
+        { display: OSMWay[]; meta?: OsmProxyMeta } | null
       >((resolve) => {
         let worker: Worker;
         try {
@@ -2202,11 +2270,9 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         return;
       }
       let filtered: OSMWay[];
-      let pathfinding: OSMWay[];
       let meta: OsmProxyMeta | undefined;
       if (prepared) {
         filtered = prepared.display;
-        pathfinding = prepared.pathfinding;
         meta = prepared.meta;
       } else {
         let ways: OSMWay[] = [];
@@ -2221,35 +2287,15 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         if (cancelled) {
           return;
         }
-        const stitched = closeRailGaps(clipWaysToOutline(ways, svgOutlinePolygons));
-        filtered = classifyDisplayRails(stitched);
-        pathfinding = stitched.filter(isPathfindingWay);
+        filtered = prepareDisplayRails(ways, svgOutlinePolygons);
       }
-      osmWaysRef.current = new Map();
-      simplifiedWaysRef.current = filtered;
-      filtered.forEach((way) => osmWaysRef.current.set(way.id, way));
-      osmGraphRef.current = new Map();
-      pathfindingWaysRef.current = pathfinding;
-      workerGraphPostedRef.current = false;
-      setOsmWayCount(filtered.length);
-      setTileLoadPlan({ total: 1, completed: 1 });
-      appendLoadingMessage('Loaded: 1/1 OSM tiles');
-      setOsmStatus({
-        tilesLoaded: filtered.length > 0 ? 1 : 0,
-        lastFetch: new Date().toLocaleTimeString(),
-        lastStatus: meta?.status ?? 'network',
-        loading: false,
-      });
-      const map = mapRef.current;
-      if (mapReadyRef.current && map) {
-        publishSimplifiedRails(map, filtered);
-      }
+      applyRails(filtered, meta?.status ?? 'network');
     };
     loadNetwork();
     return () => {
       cancelled = true;
     };
-  }, [appendLoadingMessage, osmRefreshTrigger, svgOutlinePolygons]);
+  }, [appendLoadingMessage, applyRails, osmRefreshTrigger, ownRails, svgOutlinePolygons]);
 
   const scheduleTrainMarkers = useCallback(() => {
     if (trainPublishRafRef.current) {
@@ -2373,13 +2419,6 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         const shapes = loadedStationShapes();
         if (shapes) {
           setSourceData(map, 'station-shapes', shapes);
-        } else {
-          void fetchStationShapes().then((loaded) => {
-            if (loaded && !cancelled && map.getSource('station-shapes')) {
-              setSourceData(map, 'station-shapes', loaded);
-              publishStations(map, null);
-            }
-          });
         }
         setSourceData(map, 'transit-lines', transitLinesRef.current ?? EMPTY_COLLECTION);
       } catch (error) {
@@ -2571,6 +2610,8 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     };
     map.on('mousemove', handleStationMove);
     map.on('mouseout', clearStationHover);
+    // The first drawing (bootSketch.ts) matches only the opening view: any move ends it.
+    map.once('movestart', endBoot);
     const handleBackgroundClick = (event: MapLayerMouseEvent) => {
       if (stationNear(event.point)) {
         handleStationClick(event);
@@ -4042,8 +4083,47 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
 
   const mapReady = terrainLoaded;
   const railsReady = !osmStatus.loading && tileLoadPlan.completed > 0;
+  // Rails and ground on screen: the map takes over from the first drawing, then loads the relief.
+  // A tile that hangs must not hold either up for long.
+  const [mapPainted, setMapPainted] = useState(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !railsReady || mapPainted) {
+      return undefined;
+    }
+    const done = () => setMapPainted(true);
+    map.once('idle', done);
+    const timer = window.setTimeout(done, MAP_PAINT_WAIT_MS);
+    return () => {
+      map.off('idle', done);
+      window.clearTimeout(timer);
+    };
+  }, [mapReady, railsReady, mapPainted]);
+  useEffect(() => {
+    if (!mapPainted) {
+      return;
+    }
+    endBoot();
+    const map = mapRef.current;
+    if (!map) {
+      return;
+    }
+    showRelief(map);
+    // the station plans show only from close up: after everything the first view needs
+    void fetchStationShapes().then((shapes) => {
+      if (shapes && mapRef.current === map && map.getSource('station-shapes')) {
+        setSourceData(map, 'station-shapes', shapes);
+        publishStations(map, null);
+      }
+    });
+  }, [mapPainted]);
+  useEffect(() => {
+    // whatever goes wrong, the real map is not kept hidden
+    const timer = window.setTimeout(endBoot, BOOT_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   const loadSteps = [
-    { id: 'map', label: mapCopy.mapStepMap, ready: mapReady },
+    { id: 'map', label: mapCopy.mapStepMap, ready: mapPainted || (REGION_ID !== 'sk' && mapReady) },
     { id: 'rails', label: mapCopy.mapStepRails, ready: railsReady },
     { id: 'stations', label: mapCopy.mapStepStations, ready: dataset != null },
     { id: 'trains', label: mapCopy.mapStepTrains, ready: trainsLoaded },
@@ -4064,6 +4144,14 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
     onBusyChange?.(stillPending && loadedOnce);
   }, [stillPending, loadedOnce, onBusyChange]);
   const canvasStateClass = overlayActive ? 'loading' : 'loaded';
+  const [slowLoad, setSlowLoad] = useState(false);
+  useEffect(() => {
+    if (!overlayActive) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), SLOW_LOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, [overlayActive]);
   const readyCount = loadSteps.length - pendingSteps.length;
   const progressPercentage = overlayActive
     ? Math.round(((readyCount + 0.18) / loadSteps.length) * 100)
@@ -4074,47 +4162,22 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       <div className="map-scene-shell">
         <div className={`map-canvas-wrapper ${canvasStateClass}`}>
           <div ref={containerRef} className="map-view-canvas" />
-          <div
-            className={`map-loading-overlay ${
-              overlayActive ? 'map-loading-overlay--visible' : 'map-loading-overlay--hidden'
-            }`}
-            aria-hidden={!overlayActive}
-          >
-            <div className="map-loading-card" aria-live="polite">
-              <span className="map-loading-kicker">{mapCopy.mapLoading}</span>
-              <ul className="map-loading-list">
-                {loadSteps.map((step) => (
-                  <li
-                    key={step.id}
-                    className={`map-loading-item ${step.ready ? 'map-loading-item--done' : 'map-loading-item--pending'}`}
-                  >
-                    <span className="map-loading-icon" aria-hidden="true">
-                      {step.ready ? (
-                        <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
-                          <path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      ) : (
-                        <span className="map-loading-spinner" />
-                      )}
-                    </span>
-                    <span>{step.label}</span>
-                  </li>
-                ))}
-              </ul>
-              <div
-                className="map-loading-bar"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progressPercentage}
-                aria-valuetext={`${readyCount}/${loadSteps.length}`}
-              >
-                <div className="map-loading-bar__progress" style={{ width: `${progressPercentage}%` }} />
-              </div>
-              <span className="map-loading-count">
-                {readyCount}/{loadSteps.length}
-              </span>
+          <div className={`map-progress ${overlayActive ? '' : 'map-progress--done'}`} aria-hidden={!overlayActive}>
+            <div
+              className="map-progress__line"
+              role="progressbar"
+              aria-label={mapCopy.mapLoading}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPercentage}
+            >
+              <div className="map-progress__fill" style={{ transform: `scaleX(${progressPercentage / 100})` }} />
             </div>
+            {slowLoad && overlayActive && (
+              <span className="map-progress__note" role="status">
+                {mapCopy.mapLoading}: {pendingSteps.map((step) => step.label.toLocaleLowerCase(locale)).join(', ')}
+              </span>
+            )}
           </div>
           <div className="map-basemap-credit">
             © OpenStreetMap · © OpenFreeMap · © OpenMapTiles

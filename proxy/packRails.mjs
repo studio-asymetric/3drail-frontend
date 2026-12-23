@@ -19,7 +19,7 @@ function kindIndex(railway) {
   return index >= 0 ? index : 0;
 }
 
-function wayFlags(way) {
+function wayFlags(way, markSides) {
   const tags = way.tags ?? {};
   let flags = kindIndex(tags.railway ?? 'rail') & 7;
   if (tags.bridge === 'yes' || tags.bridge === 'true' || tags.bridge === 'viaduct' || tags.bridge === '1') {
@@ -27,6 +27,9 @@ function wayFlags(way) {
   }
   if (tags.tunnel === 'yes' || tags.tunnel === 'true') {
     flags |= 16;
+  }
+  if (markSides && tags.service) {
+    flags |= 32;
   }
   return flags;
 }
@@ -60,14 +63,15 @@ function splitForDeltas(points) {
   return chains;
 }
 
-export function packRails(ways) {
+/** `markSides`: also note which ways are side tracks (the display rails; plain packs leave it out). */
+export function packRails(ways, { markSides = false } = {}) {
   const chains = [];
   ways.forEach((way) => {
     const geometry = way.geometry || [];
     if (geometry.length < 2) {
       return;
     }
-    const flags = wayFlags(way);
+    const flags = wayFlags(way, markSides);
     splitForDeltas(quantizePoints(geometry)).forEach((points) => {
       chains.push({ flags, points });
     });
@@ -148,6 +152,9 @@ export function unpackRails(input) {
     }
     if (flags & 16) {
       tags.tunnel = 'yes';
+    }
+    if (flags & 32) {
+      tags.service = 'siding';
     }
     ways.push({
       type: 'way',

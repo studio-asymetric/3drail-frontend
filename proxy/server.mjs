@@ -21,11 +21,13 @@ import { closeRailHoles, repairCachedRailTiles } from './closeRailHoles.mjs';
 import { fetchMaptilerLandcover, fetchMaptilerWater, WATER_ZOOM } from './maptilerWater.mjs';
 import {
   fetchMaptilerAsset,
+  fetchSlimVectorTile,
   maptilerPathFromRequest,
   railatlasStyle,
   withAbsoluteAssetUrls,
 } from './maptilerStyle.mjs';
 import { packRails, unpackRails } from './packRails.mjs';
+import { prepareDisplayRails } from './railDisplay.mjs';
 import {
   buildRouteGraph,
   decodePolyline,
@@ -489,6 +491,57 @@ async function handleStationShapes(res) {
     logMessage(`Station shapes failed: ${message}`);
     sendJson(res, 500, { error: message });
   }
+}
+
+// The rails as the map draws them (cut at the border, gaps closed, side tracks marked). Every
+// visitor's browser used to work this out for itself, after waiting for the border; now it is done
+// once here, and again only when the rail pack or the border changes.
+let displayRails = null; // { key, body }
+
+async function preparedDisplayRails() {
+  const packPath = await ensureNetworkPack();
+  const border = await borderStore.get();
+  if (!border) {
+    return null;
+  }
+  const key = `${fs.statSync(packPath).mtimeMs}-${border.fetchedAt}`;
+  if (displayRails?.key !== key) {
+    const stored = fs.readFileSync(packPath);
+    const raw = stored[0] === 0x1f && stored[1] === 0x8b ? zlib.gunzipSync(stored) : stored;
+    const started = Date.now();
+    const rails = prepareDisplayRails(unpackRails(raw), [border.points.map(([lat, lng]) => ({ lat, lng }))]);
+    if (rails.length === 0) {
+      return null;
+    }
+    displayRails = { key, body: Buffer.from(packRails(rails, { markSides: true })) };
+    logMessage(`Prepared display rails: ${rails.length} ways in ${Date.now() - started} ms`);
+  }
+  return displayRails;
+}
+
+async function handleDisplayRails(req, res) {
+  let rails = null;
+  try {
+    rails = await preparedDisplayRails();
+  } catch (error) {
+    if (error?.code !== 'BUILDING') {
+      logMessage(`Display rails failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (!rails) {
+    // the page then prepares them itself from the plain pack
+    sendJson(res, 503, { error: 'display rails not available yet' });
+    return;
+  }
+  // rails change a few times a year: a kept copy is shown at once and checked behind it
+  sendReusable(
+    req,
+    res,
+    rails.body,
+    'application/octet-stream',
+    'public, max-age=3600, stale-while-revalidate=2592000',
+    `display-rails-${rails.key}`
+  );
 }
 
 async function handleBorder(res) {
@@ -1425,6 +1478,11 @@ async function handleOsm(reqUrl, res, req) {
   const level = reqUrl.searchParams.get('level') ?? 'tile';
   fs.mkdirSync(config.osmCacheDir, { recursive: true });
 
+  if (level === 'rails') {
+    await handleDisplayRails(req, res);
+    return;
+  }
+
   if (level === 'network' && requestedRegions(reqUrl).length > 0) {
     const pack = regionHub.networkPack(requestedRegions(reqUrl));
     if (!pack) {
@@ -1727,6 +1785,22 @@ async function handleStyle(req, reqUrl, res) {
 
 async function handleMaptiler(reqUrl, res) {
   const pathname = maptilerPathFromRequest(reqUrl);
+  // The address of a tile changes when the map needs something else of it, and the ground hardly
+  // does: kept a week, then used once more while a fresh one is fetched.
+  const cacheControl = 'public, max-age=604800, stale-while-revalidate=2592000';
+  const slim = await fetchSlimVectorTile(config.osmCacheDir, pathname);
+  if (slim) {
+    const gzip = acceptsGzip(res);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.mapbox-vector-tile',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': cacheControl,
+      Vary: 'Accept-Encoding',
+      ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+    });
+    res.end(gzip ? slim : zlib.gunzipSync(slim));
+    return;
+  }
   const asset = await fetchMaptilerAsset(config.osmCacheDir, config.maptilerKey, pathname);
   if (!asset) {
     sendJson(res, 404, { error: 'MapTiler asset missing' });
@@ -1735,7 +1809,7 @@ async function handleMaptiler(reqUrl, res) {
   res.writeHead(200, {
     'Content-Type': asset.contentType,
     'Access-Control-Allow-Origin': '*',
-    'Cache-Control': 'public, max-age=86400',
+    'Cache-Control': cacheControl,
   });
   res.end(asset.buffer);
 }
@@ -2134,7 +2208,7 @@ server.listen(port, '0.0.0.0', () => {
   fs.mkdirSync(config.osmCacheDir, { recursive: true });
   console.log(`3D Railmap proxy listening on http://0.0.0.0:${port}`);
   warmupNetworkPack();
-  void borderStore.get();
+  void preparedDisplayRails().catch(() => undefined); // asks for the border too
   void stationShapesStore.get();
   setTimeout(warmupRouteGraph, 2_000);
   scheduleJourneySync();

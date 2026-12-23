@@ -18,6 +18,8 @@ export type PackedWay = {
     railway?: string;
     bridge?: string;
     tunnel?: string;
+    /** Marked by the server on the display rails: a side track. */
+    service?: string;
   };
   geometry: Array<{ lat: number; lon: number }>;
 };
@@ -77,6 +79,9 @@ export function unpackRails(input: Uint8Array | ArrayBuffer): PackedWay[] {
     }
     if (flags & 16) {
       tags.tunnel = 'yes';
+    }
+    if (flags & 32) {
+      tags.service = 'siding';
     }
     ways.push({
       type: 'way',

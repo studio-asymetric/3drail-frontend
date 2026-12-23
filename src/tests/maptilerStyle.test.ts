@@ -28,8 +28,8 @@ describe('railatlasStyle', () => {
 describe('withAbsoluteAssetUrls', () => {
   it('prefixes relative tile and glyph urls', () => {
     const style = withAbsoluteAssetUrls(railatlasStyle('light'), 'https://railatlas.eu');
-    expect(style.sources.basemap.tiles[0]).toBe(
-      'https://railatlas.eu/proxy/maptiler/tiles/v3/{z}/{x}/{y}.pbf'
+    expect(style.sources.basemap.tiles[0]).toMatch(
+      /^https:\/\/railatlas\.eu\/proxy\/maptiler\/tiles\/v3\/\{z\}\/\{x\}\/\{y\}\.pbf\?v=[0-9a-f]{8}$/
     );
     expect(style.glyphs).toBe('https://railatlas.eu/proxy/maptiler/fonts/{fontstack}/{range}.pbf');
   });

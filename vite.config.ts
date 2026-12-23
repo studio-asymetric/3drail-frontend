@@ -12,6 +12,32 @@ import { classifyPath, devPageMiss, NOT_FOUND_HTML } from './proxy/staticSite.mj
  */
 const SITE_URL = (process.env.VITE_SITE_URL ?? 'https://mojvlak.sk').replace(/\/+$/, '');
 
+/** The light first drawing of the map (Slovakia's page only), see scripts/buildBootSketch.mjs. */
+const bootSketch = () => fs.readFileSync(path.resolve('src/bootSketch.svg'), 'utf8').trim();
+const withSketch = (html: string, slovakia: boolean) => html.replace('%BOOT_SKETCH%', () => (slovakia ? bootSketch() : ''));
+
+/**
+ * The map's code is loaded by the app, so the browser only finds out about it once the app runs.
+ * Naming it in the page starts all of it at once.
+ */
+function withBootAssets(html: string, files: string[]): string {
+  const find = (pattern: RegExp) => files.filter((file) => pattern.test(file)).map((file) => `/${file}`);
+  const links = [
+    ...find(/^assets\/(maplibre|MapScene)-[^/]*\.js$/).map((href) => `<link rel="modulepreload" crossorigin href="${href}">`),
+    ...find(/^assets\/MapScene-[^/]*\.css$/).map((href) => `<link rel="preload" as="style" crossorigin href="${href}">`),
+    ...find(/^assets\/Geist[^/]*\.woff2$/).map((href) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${href}">`),
+  ];
+  const worker = find(/^assets\/maplibre-gl-worker[^/]*\.mjs$/).map((href) => JSON.stringify(href));
+  // The app's stylesheet goes below the first drawing, which needs none of it: a browser shows what
+  // comes before a stylesheet without waiting for it (and still runs the app only after it).
+  const sheets: string[] = [];
+  return html
+    .replace(/[ \t]*<link rel="stylesheet"[^>]*>\n?/g, (link) => (sheets.push(link.trim()), ''))
+    .replace('<div id="root">', () => `${sheets.join('\n    ')}\n    <div id="root">`)
+    .replace('/*%BOOT_ASSETS%*/', worker.join(','))
+    .replace('</head>', `  ${links.join('\n    ')}\n  </head>`);
+}
+
 function seoPlugin(): Plugin {
   let outDir = 'dist';
   let template = '';
@@ -47,18 +73,19 @@ function seoPlugin(): Plugin {
       handler(html, ctx) {
         const url = ctx.originalUrl ?? ctx.path ?? '/';
         if (ctx.server) {
-          return renderIndexHtml(html, pageForPath(url), SITE_URL);
+          const page = pageForPath(url);
+          return renderIndexHtml(withSketch(html, page === SEO_PAGES.sk), page, SITE_URL);
         }
-        template = html;
-        return renderIndexHtml(html, SEO_PAGES.sk, SITE_URL);
+        template = withBootAssets(html, Object.keys(ctx.bundle ?? {}));
+        return renderIndexHtml(withSketch(template, true), SEO_PAGES.sk, SITE_URL);
       },
     },
     closeBundle() {
       if (!template) return;
       const dir = path.resolve(outDir);
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'pid.html'), renderIndexHtml(template, SEO_PAGES.pid, SITE_URL));
-      fs.writeFileSync(path.join(dir, 'jmk.html'), renderIndexHtml(template, SEO_PAGES.jmk, SITE_URL));
+      fs.writeFileSync(path.join(dir, 'pid.html'), renderIndexHtml(withSketch(template, false), SEO_PAGES.pid, SITE_URL));
+      fs.writeFileSync(path.join(dir, 'jmk.html'), renderIndexHtml(withSketch(template, false), SEO_PAGES.jmk, SITE_URL));
       fs.writeFileSync(path.join(dir, '404.html'), NOT_FOUND_HTML);
       fs.writeFileSync(path.join(dir, 'sitemap.xml'), sitemapXml(SITE_URL));
       fs.writeFileSync(path.join(dir, 'robots.txt'), robotsTxt(SITE_URL));
