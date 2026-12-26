@@ -1,5 +1,5 @@
 /**
- * Which region the page shows. It follows the address: "/" is Slovakia, "/pid" is Prague and its
+ * Which region the page shows. It follows the address: "/" is Slovakia, "/praha" is Prague and its
  * surroundings (PID). A page loads only the data of its own region; the menu switches by opening
  * the other address.
  */
@@ -29,20 +29,21 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
   // Rail stops of the PID feed: Prague and Central Bohemia.
   pid: {
     id: 'pid',
-    path: '/pid',
+    path: '/praha',
     bounds: { minLat: 49.353622, maxLat: 50.588305, minLng: 13.159661, maxLng: 15.576266 },
   },
   // Brno and the South Moravian Region (IDS JMK).
   jmk: {
     id: 'jmk',
-    path: '/jmk',
+    path: '/brno',
     bounds: { minLat: 48.65, maxLat: 49.65, minLng: 15.95, maxLng: 17.65 },
   },
 };
 
 export function regionFromPath(pathname: string): RegionId {
-  if (/^\/pid(\/|$)/i.test(pathname)) return 'pid';
-  return /^\/jmk(\/|$)/i.test(pathname) ? 'jmk' : 'sk';
+  // /pid and /jmk are the old addresses: the server redirects them, this covers one that does not yet
+  if (/^\/(praha|pid)(\/|$)/i.test(pathname)) return 'pid';
+  return /^\/(brno|jmk)(\/|$)/i.test(pathname) ? 'jmk' : 'sk';
 }
 
 export const REGION_ID: RegionId = typeof window === 'undefined' ? 'sk' : regionFromPath(window.location.pathname);

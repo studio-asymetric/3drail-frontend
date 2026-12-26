@@ -40,16 +40,32 @@ describe('crawlable pages', () => {
       expect(page.description.length).toBeLessThanOrEqual(155);
       expect(pageWordCount(page)).toBeGreaterThanOrEqual(150);
       const html = renderIndexHtml(template, page, 'https://mojvlak.sk');
-      const canonical = id === 'sk' ? 'https://mojvlak.sk/' : `https://mojvlak.sk/${id}`;
+      const canonical = `https://mojvlak.sk${{ sk: '/', pid: '/praha', jmk: '/brno' }[id]}`;
       expect(html).toContain(`<link rel="canonical" href="${canonical}" />`);
       expect(html).toContain(`<title>${page.title}</title>`);
       expect(html).toContain('FAQPage');
       expect(html).toContain('WebApplication');
-      expect(html).toContain('href="/pid"');
-      expect(html).toContain('href="/jmk"');
+      expect(html).toContain('href="/praha"');
+      expect(html).toContain('href="/brno"');
+      expect(html).not.toMatch(/href="\/(pid|jmk)"/);
       expect(html).not.toContain('railatlas.eu');
       expect(html).not.toContain('%SEO_');
     }
+  });
+
+  it('writes the Prague and Brno pages in Czech', () => {
+    const page = `<html lang="%SEO_LANG%"><meta content="%SEO_OG_LOCALE%"><meta content="%SITE_URL%/%SEO_OG_IMAGE%">%SEO_MAIN%`;
+    for (const [id, image, network] of [['pid', 'og-image-praha.png', 'PID'], ['jmk', 'og-image-brno.png', 'IDS JMK']] as const) {
+      const html = renderIndexHtml(page, SEO_PAGES[id], 'https://mojvlak.sk');
+      expect(html).toContain('<html lang="cs">');
+      expect(html).toContain('content="cs_CZ"');
+      expect(html).toContain(`https://mojvlak.sk/${image}`);
+      expect(html).toContain('Časté dotazy');
+      expect(SEO_PAGES[id].title).toContain(network);
+      // Slovak-only letters, the site's own name aside
+      expect(pageMainHtml(SEO_PAGES[id]).replace(/Môj(ho)? Vlak[u]?/g, '')).not.toMatch(/[ľĺŕôä]/i);
+    }
+    expect(renderIndexHtml(page, SEO_PAGES.sk, 'https://mojvlak.sk')).toContain('<html lang="sk">');
   });
 
   it('keeps the homepage questions in the visible HTML', () => {
@@ -66,12 +82,12 @@ describe('crawlable pages', () => {
   it('lists only the three canonical urls, with a real lastmod and no priority', () => {
     const xml = sitemapXml('https://mojvlak.sk');
     expect(xml).toContain('<loc>https://mojvlak.sk/</loc>');
-    expect(xml).toContain('<loc>https://mojvlak.sk/pid</loc>');
-    expect(xml).toContain('<loc>https://mojvlak.sk/jmk</loc>');
-    expect(xml).toContain('<lastmod>2026-11-29</lastmod>');
+    expect(xml).toContain('<loc>https://mojvlak.sk/praha</loc>');
+    expect(xml).toContain('<loc>https://mojvlak.sk/brno</loc>');
+    expect(xml).toContain('<lastmod>2026-12-26</lastmod>');
     expect(xml).not.toContain('changefreq');
     expect(xml).not.toContain('priority');
-    expect(pageForPath('/pid/').id).toBe('pid');
-    expect(pageForPath('/jmk').id).toBe('jmk');
+    expect(pageForPath('/praha/').id).toBe('pid');
+    expect(pageForPath('/brno').id).toBe('jmk');
   });
 });

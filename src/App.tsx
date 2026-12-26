@@ -780,12 +780,18 @@ const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.lang = locale;
+  }, [locale]);
+
+  // Only a choice made in the menu is remembered: a first visit's language depends on the page,
+  // and must not follow the visitor to the other maps.
+  const chooseLocale = (next: AppLocale) => {
+    setLocale(next);
     try {
-      window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
       // Ignore private-mode storage failures.
     }
-  }, [locale]);
+  };
 
   // Load GTFS data on mount
   useEffect(() => {
@@ -2247,7 +2253,7 @@ const App: React.FC = () => {
         onClose={() => setMenuOpen(false)}
         logo={logoMark}
         locale={locale}
-        onLocale={setLocale}
+        onLocale={chooseLocale}
         theme={theme}
         onTheme={setTheme}
         modes={modes}

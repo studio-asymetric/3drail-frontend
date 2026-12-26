@@ -1,9 +1,10 @@
 /**
  * Crawlable copy for the three real maps. The Vite build writes this into each HTML file,
- * and the Slovak titles stay in sync with the tab title the app sets after load.
+ * and the titles stay in sync with the tab title the app sets after load (seo.ts).
+ * Slovakia's page is in Slovak, Prague's and Brno's are in Czech.
  * Lastmod changes only when this copy changes — not on every build.
  */
-export const SEO_LASTMOD = '2026-11-29';
+export const SEO_LASTMOD = '2026-12-26';
 
 export interface SeoFaq {
   q: string;
@@ -14,8 +15,10 @@ export type SeoBlock = { h2: string } | { p: string } | { ul: string[] };
 
 export interface SeoPage {
   id: 'sk' | 'pid' | 'jmk';
-  path: '/' | '/pid' | '/jmk';
-  file: 'index.html' | 'pid.html' | 'jmk.html';
+  path: '/' | '/praha' | '/brno';
+  file: 'index.html' | 'praha.html' | 'brno.html';
+  lang: 'sk' | 'cs';
+  ogImage: string;
   title: string;
   description: string;
   ogAlt: string;
@@ -25,17 +28,31 @@ export interface SeoPage {
   english: string;
 }
 
-const NAV = `<nav aria-label="Mapy">
-<a href="/">Poloha vlakov na Slovensku</a>
-<a href="/pid">Poloha vlakov PID, Praha</a>
-<a href="/jmk">Poloha vlakov JMK, Brno</a>
-</nav>`;
+/** The fixed words around a page's own copy. */
+const CHROME = {
+  sk: {
+    ogLocale: 'sk_SK',
+    faqHeading: 'Časté otázky',
+    mapsLabel: 'Mapy',
+    maps: { sk: 'Poloha vlakov na Slovensku', pid: 'Poloha vlakov PID, Praha', jmk: 'Poloha vlakov JMK, Brno' },
+    noscript: 'Na zobrazenie mapy vlakov je potrebný JavaScript.',
+  },
+  cs: {
+    ogLocale: 'cs_CZ',
+    faqHeading: 'Časté dotazy',
+    mapsLabel: 'Mapy',
+    maps: { sk: 'Poloha vlaků na Slovensku', pid: 'Poloha vlaků PID, Praha', jmk: 'Poloha vlaků IDS JMK, Brno' },
+    noscript: 'K zobrazení mapy vlaků je potřeba JavaScript.',
+  },
+} as const;
 
 export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
   sk: {
     id: 'sk',
     path: '/',
     file: 'index.html',
+    lang: 'sk',
+    ogImage: 'og-image.png',
     title: 'Poloha všetkých vlakov na Slovensku naživo | Môj Vlak',
     description:
       'Kde je váš vlak? Živá mapa všetkých vlakov na Slovensku — ZSSK, RegioJet, Leo Express aj ďalší — s meškaním, zastávkami a odchodmi. Zadarmo.',
@@ -85,50 +102,52 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
   },
   pid: {
     id: 'pid',
-    path: '/pid',
-    file: 'pid.html',
-    title: 'Poloha vlakov PID — Praha a okolie naživo | Môj Vlak',
+    path: '/praha',
+    file: 'praha.html',
+    lang: 'cs',
+    ogImage: 'og-image-praha.png',
+    title: 'Poloha vlaků PID živě — Praha a okolí | Môj Vlak',
     description:
-      'Poloha vlakov PID naživo: Praha a Stredočeský kraj, meškanie, zastávky a trasa. Metro, električky a trolejbusy na tej istej mape. Zadarmo.',
-    ogAlt: 'Mapa vlakov PID: poloha vlakov v Prahe a okolie',
-    h1: 'Poloha vlakov PID na mape Prahy',
+      'Poloha vlaků PID živě: Praha a Středočeský kraj, zpoždění, zastávky a trasa. Metro, tramvaje a trolejbusy na stejné mapě. Zdarma.',
+    ogAlt: 'Mapa vlaků PID: poloha vlaků v Praze a okolí',
+    h1: 'Poloha vlaků PID na mapě Prahy',
     blocks: [
       {
-        p: 'Táto stránka je mapa Prahy a Stredočeského kraja, sieť Pražskej integrovanej dopravy (PID). Nie je to mapa Slovenska. Na mape sú vlaky, metro, električky a trolejbusy. Autobusy sú v menu a zapnú sa, až keď ich chcete vidieť.',
+        p: 'Tato stránka je mapa Prahy a Středočeského kraje, síť Pražské integrované dopravy (PID). Na mapě jsou vlaky, metro, tramvaje a trolejbusy. Autobusy jsou v menu a zapnou se, až když je chcete vidět.',
       },
-      { h2: 'Ako nájsť vlak alebo zastávku' },
+      { h2: 'Jak najít vlak nebo zastávku' },
       {
-        p: 'Do vyhľadávania zadajte číslo vlaku alebo názov zastávky. Mapa priblíži vozidlo a panel ukáže meškanie a ďalšie zastávky. Klik na zastávku otvorí odchody. Sledovanie drží vybraný vlak v zábere. Prepnutie na Slovensko alebo na Brno je odkazom nižšie a v menu oblasti.',
+        p: 'Do vyhledávání zadejte číslo vlaku nebo název zastávky. Mapa přiblíží vozidlo a panel ukáže zpoždění a další zastávky. Kliknutím na zastávku otevřete odjezdy. Sledování drží vybraný vlak v záběru. Na mapu Slovenska nebo Brna se přepnete odkazem níže nebo v menu oblasti.',
       },
-      { h2: 'Odkiaľ je poloha a ako často sa mení' },
+      { h2: 'Odkud je poloha a jak často se mění' },
       {
-        p: 'Cestovný poriadok je z otvoreného GTFS PID. Živá poloha je z otvorených dát PID. Server sa na živý zdroj pýta približne každých 15 sekúnd a stránka si berie nový stav približne každých 10 sekúnd. Keď živý zdroj práve neodpovedá, vlak ide po cestovnom poriadku, nie podľa vymyslenej polohy.',
+        p: 'Jízdní řád je z otevřeného GTFS PID. Živá poloha je z otevřených dat PID. Server se živého zdroje ptá přibližně každých 15 sekund a stránka si bere nový stav přibližně každých 10 sekund. Když živý zdroj zrovna neodpovídá, vlak jede podle jízdního řádu, ne podle vymyšlené polohy.',
       },
       {
         ul: [
-          'Vlaky v Prahe a Stredočeskom kraji.',
-          'Metro, električky a trolejbusy na tej istej mape.',
-          'Autobusy až po zapnutí v menu, lebo ich je veľa.',
-          'Meškanie a zastávky otvoreného vlaku.',
+          'Vlaky v Praze a Středočeském kraji.',
+          'Metro, tramvaje a trolejbusy na stejné mapě.',
+          'Autobusy až po zapnutí v menu, protože je jich hodně.',
+          'Zpoždění a zastávky otevřeného vlaku.',
         ],
       },
     ],
     faqs: [
       {
-        q: 'Čo je mapa PID?',
-        a: 'PID je Pražská integrovaná doprava: vlaky v Prahe a Stredočeskom kraji, metro, električky, trolejbusy a autobusy. Táto adresa je ich mapa, oddelená od mapy Slovenska.',
+        q: 'Co je mapa PID?',
+        a: 'PID je Pražská integrovaná doprava: vlaky v Praze a Středočeském kraji, metro, tramvaje, trolejbusy a autobusy. Tato adresa je jejich mapa, oddělená od mapy Slovenska.',
       },
       {
-        q: 'Ako nájdem konkrétny vlak?',
-        a: 'Do vyhľadávania zadajte číslo vlaku alebo zastávku. Otvorený vlak ukáže meškanie a zastávky a mapa ho vie sledovať.',
+        q: 'Jak najdu konkrétní vlak?',
+        a: 'Do vyhledávání zadejte číslo vlaku nebo zastávku. Otevřený vlak ukáže zpoždění a zastávky a mapa ho umí sledovat.',
       },
       {
-        q: 'Odkiaľ sú dáta o polohe vlakov?',
-        a: 'Cestovný poriadok je z otvoreného GTFS PID a živá poloha z otvorených dát PID. Môj Vlak ich len zobrazuje.',
+        q: 'Odkud jsou data o poloze vlaků?',
+        a: 'Jízdní řád je z otevřeného GTFS PID a živá poloha z otevřených dat PID. Môj Vlak je jen zobrazuje.',
       },
       {
-        q: 'Ako často sa poloha obnovuje?',
-        a: 'Živý zdroj sa číta približne každých 15 sekúnd. Stránka si nový stav pýta približne každých 10 sekúnd. Keď zdroj neodpovie, vlak zostane na cestovnom poriadku.',
+        q: 'Jak často se poloha obnovuje?',
+        a: 'Živý zdroj se čte přibližně každých 15 sekund. Stránka si nový stav bere přibližně každých 10 sekund. Když zdroj neodpoví, vlak zůstane na jízdním řádu.',
       },
     ],
     english:
@@ -136,29 +155,31 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
   },
   jmk: {
     id: 'jmk',
-    path: '/jmk',
-    file: 'jmk.html',
-    title: 'Poloha vlakov JMK — Brno a Južná Morava | Môj Vlak',
+    path: '/brno',
+    file: 'brno.html',
+    lang: 'cs',
+    ogImage: 'og-image-brno.png',
+    title: 'Poloha vlaků IDS JMK živě — Brno a okolí | Môj Vlak',
     description:
-      'Poloha vlakov JMK naživo: Brno a Juhomoravský kraj, meškanie a zastávky vlakov, električiek a trolejbusov. Zadarmo, bez registrácie.',
-    ogAlt: 'Mapa vlakov JMK: poloha vlakov v Brne a na Južnej Morave',
-    h1: 'Poloha vlakov JMK na mape Brna',
+      'Poloha vlaků IDS JMK živě: Brno a Jihomoravský kraj, zpoždění a zastávky vlaků, tramvají a trolejbusů. Zdarma, bez registrace.',
+    ogAlt: 'Mapa vlaků IDS JMK: poloha vlaků v Brně a na jižní Moravě',
+    h1: 'Poloha vlaků IDS JMK na mapě Brna',
     blocks: [
       {
-        p: 'Táto stránka je mapa Brna a Juhomoravského kraja, sieť IDS JMK. Nie je to mapa Slovenska ani Prahy. Na mape sú vlaky, električky a trolejbusy. Metro v Brne nie je. Autobusy sú v menu a zapnú sa, až keď ich chcete vidieť.',
+        p: 'Tato stránka je mapa Brna a Jihomoravského kraje, síť IDS JMK. Na mapě jsou vlaky, tramvaje a trolejbusy. Metro v Brně není. Autobusy jsou v menu a zapnou se, až když je chcete vidět.',
       },
-      { h2: 'Ako nájsť vlak alebo zastávku' },
+      { h2: 'Jak najít vlak nebo zastávku' },
       {
-        p: 'Do vyhľadávania zadajte číslo vlaku alebo názov zastávky. Panel ukáže meškanie a ďalšie zastávky, klik na zastávku otvorí odchody. Sledovanie drží vybrané vozidlo na mape. Na Slovensko a na Prahu vedú odkazy nižšie.',
+        p: 'Do vyhledávání zadejte číslo vlaku nebo název zastávky. Panel ukáže zpoždění a další zastávky, kliknutím na zastávku otevřete odjezdy. Sledování drží vybrané vozidlo na mapě. Na Slovensko a do Prahy vedou odkazy níže.',
       },
-      { h2: 'Odkiaľ je poloha a ako často sa mení' },
+      { h2: 'Odkud je poloha a jak často se mění' },
       {
-        p: 'Poloha je z verejného prúdu KORDIS JMK. Vozidlá hlásia polohu a meškanie zhruba každých desať sekúnd a stránka si berie nový stav približne každých päť sekúnd. Je to poloha, ktorú zdroj zverejní, nie samostatné meranie Môjho Vlaku.',
+        p: 'Poloha je z veřejného datového proudu KORDIS JMK. Vozidla hlásí polohu a zpoždění zhruba každých deset sekund a stránka si bere nový stav přibližně každých pět sekund. Je to poloha, kterou zveřejní zdroj, ne samostatné měření Môjho Vlaku.',
       },
       {
         ul: [
-          'Vlaky v Brne a Juhomoravskom kraji.',
-          'Električky a trolejbusy IDS JMK.',
+          'Vlaky v Brně a Jihomoravském kraji.',
+          'Tramvaje a trolejbusy IDS JMK.',
           'Bez metra: Brno ho nemá.',
           'Autobusy až po zapnutí v menu.',
         ],
@@ -166,20 +187,20 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
     ],
     faqs: [
       {
-        q: 'Čo je mapa JMK?',
-        a: 'JMK je tu Juhomoravský kraj a IDS JMK: vlaky, električky, trolejbusy a autobusy v Brne a okolí. Táto adresa je ich mapa, oddelená od mapy Slovenska.',
+        q: 'Co je mapa IDS JMK?',
+        a: 'IDS JMK je Integrovaný dopravní systém Jihomoravského kraje: vlaky, tramvaje, trolejbusy a autobusy v Brně a okolí. Tato adresa je jejich mapa, oddělená od mapy Slovenska.',
       },
       {
-        q: 'Ako nájdem konkrétny vlak?',
-        a: 'Do vyhľadávania zadajte číslo vlaku alebo zastávku. Otvorené vozidlo ukáže meškanie a zastávky a mapa ho vie sledovať.',
+        q: 'Jak najdu konkrétní vlak?',
+        a: 'Do vyhledávání zadejte číslo vlaku nebo zastávku. Otevřené vozidlo ukáže zpoždění a zastávky a mapa ho umí sledovat.',
       },
       {
-        q: 'Odkiaľ sú dáta o polohe vlakov?',
-        a: 'Poloha a meškanie sú z verejného prúdu KORDIS JMK. Môj Vlak ich zobrazuje a nespravuje dopravu.',
+        q: 'Odkud jsou data o poloze vlaků?',
+        a: 'Poloha a zpoždění jsou z veřejného datového proudu KORDIS JMK. Môj Vlak je zobrazuje a dopravu neprovozuje.',
       },
       {
-        q: 'Ako často sa poloha obnovuje?',
-        a: 'Vozidlá hlásia polohu zhruba každých desať sekúnd. Stránka si nový stav berie približne každých päť sekúnd.',
+        q: 'Jak často se poloha obnovuje?',
+        a: 'Vozidla hlásí polohu zhruba každých deset sekund. Stránka si nový stav bere přibližně každých pět sekund.',
       },
     ],
     english:
@@ -189,8 +210,8 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
 
 export function pageForPath(urlPath: string): SeoPage {
   const path = (urlPath.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
-  if (path === '/pid') return SEO_PAGES.pid;
-  if (path === '/jmk') return SEO_PAGES.jmk;
+  if (path === '/praha' || path === '/pid') return SEO_PAGES.pid;
+  if (path === '/brno' || path === '/jmk') return SEO_PAGES.jmk;
   return SEO_PAGES.sk;
 }
 
@@ -235,13 +256,19 @@ export function pageMainHtml(page: SeoPage): string {
   const faqs = page.faqs
     .map((faq) => `<h3>${escapeHtml(faq.q)}</h3>\n<p>${escapeHtml(faq.a)}</p>`)
     .join('\n');
+  const chrome = CHROME[page.lang];
+  const links = Object.values(SEO_PAGES)
+    .map((other) => `<a href="${other.path}">${escapeHtml(chrome.maps[other.id])}</a>`)
+    .join('\n');
   return `<main class="seo-sheet" id="seo-sheet">
 <div class="seo-sheet__body">
 <h1>${escapeHtml(page.h1)}</h1>
 ${blocksHtml(page.blocks)}
-<h2>Časté otázky</h2>
+<h2>${chrome.faqHeading}</h2>
 ${faqs}
-${NAV}
+<nav aria-label="${chrome.mapsLabel}">
+${links}
+</nav>
 <p lang="en">${escapeHtml(page.english)}</p>
 </div>
 </main>`;
@@ -258,7 +285,7 @@ function jsonLd(page: SeoPage, origin: string, canonical: string) {
         name: 'Môj Vlak',
         alternateName: ['Mapa vlakov', 'Poloha vlakov', 'Moj Vlak', 'Poloha vlakov ZSSK'],
         description: 'Živá mapa vlakov.',
-        inLanguage: ['sk', 'en'],
+        inLanguage: ['sk', 'cs', 'en'],
         publisher: { '@id': `${origin}/#publisher` },
       },
       {
@@ -268,7 +295,7 @@ function jsonLd(page: SeoPage, origin: string, canonical: string) {
         url: canonical,
         applicationCategory: 'TravelApplication',
         description: page.description,
-        inLanguage: 'sk',
+        inLanguage: page.lang,
         isAccessibleForFree: true,
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
         publisher: { '@id': `${origin}/#publisher` },
@@ -277,7 +304,7 @@ function jsonLd(page: SeoPage, origin: string, canonical: string) {
         '@type': 'FAQPage',
         '@id': `${canonical}#faq`,
         url: canonical,
-        inLanguage: 'sk',
+        inLanguage: page.lang,
         mainEntity: page.faqs.map((faq) => ({
           '@type': 'Question',
           name: faq.q,
@@ -301,6 +328,14 @@ export function renderIndexHtml(template: string, page: SeoPage, siteUrl: string
   return template
     .split('%SITE_URL%')
     .join(origin)
+    .split('%SEO_LANG%')
+    .join(page.lang)
+    .split('%SEO_OG_LOCALE%')
+    .join(CHROME[page.lang].ogLocale)
+    .split('%SEO_OG_IMAGE%')
+    .join(page.ogImage)
+    .split('%SEO_NOSCRIPT%')
+    .join(CHROME[page.lang].noscript)
     .split('%SEO_TITLE%')
     .join(escapeHtml(page.title))
     .split('%SEO_DESCRIPTION%')

@@ -1,7 +1,14 @@
 /**
  * Which addresses the site actually has. Anything else is a 404, not a copy of the homepage.
- * /pid and /jmk are separate maps (Prague PID, Brno and South Moravia) with their own HTML files.
+ * /praha and /brno are separate maps (Prague PID, Brno and South Moravia) with their own HTML files.
+ * Their old addresses, /pid and /jmk, move there for good (the query string is kept by the caller).
  */
+
+/** [address, the one it had before] */
+const MOVED_PAGES = [
+  ['/praha', '/pid'],
+  ['/brno', '/jmk'],
+];
 
 export const NOT_FOUND_HTML = `<!doctype html>
 <html lang="sk">
@@ -38,10 +45,10 @@ export function classifyPath(pathname) {
   }
 
   if (path === '/index.html' || path === '/index.htm') return { kind: 'redirect', to: '/' };
-  if (path === '/pid.html') return { kind: 'redirect', to: '/pid' };
-  if (path === '/jmk.html') return { kind: 'redirect', to: '/jmk' };
-  if (/^\/pid$/i.test(path) && path !== '/pid') return { kind: 'redirect', to: '/pid' };
-  if (/^\/jmk$/i.test(path) && path !== '/jmk') return { kind: 'redirect', to: '/jmk' };
+  for (const [page, former] of MOVED_PAGES) {
+    const name = path.replace(/\/+$/, '').replace(/\.html$/i, '').toLowerCase();
+    if (name === former || (name === page && path !== page)) return { kind: 'redirect', to: page };
+  }
 
   const isProxy = path === '/proxy' || path.startsWith('/proxy/');
   const isApi = path === '/api' || path.startsWith('/api/');
@@ -51,8 +58,8 @@ export function classifyPath(pathname) {
   if (isApi) return { kind: 'api-not-found' };
   if (isProxy) return { kind: 'proxy' };
   if (path === '/') return { kind: 'spa', file: 'index.html' };
-  if (path === '/pid') return { kind: 'spa', file: 'pid.html' };
-  if (path === '/jmk') return { kind: 'spa', file: 'jmk.html' };
+  if (path === '/praha') return { kind: 'spa', file: 'praha.html' };
+  if (path === '/brno') return { kind: 'spa', file: 'brno.html' };
   return { kind: 'file', file: path.replace(/^[/\\]+/, '') };
 }
 
