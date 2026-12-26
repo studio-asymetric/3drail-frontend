@@ -685,6 +685,28 @@ function scheduleJourneySync() {
   setInterval(run, JOURNEY_SYNC_MS);
 }
 
+/** How old the train list may get before it is fetched for the delay history alone (0 = never). */
+const DELAY_SAMPLE_MS = Number(process.env.DELAY_SAMPLE_MINUTES ?? 5) * 60 * 1000;
+
+/**
+ * With nobody on the site the list is fetched only hourly, too rarely to see how trains arrive.
+ * These fetches leave the journeys alone: they would ask ZSR for every train's stop list.
+ */
+function scheduleDelaySampling() {
+  if (!(DELAY_SAMPLE_MS > 0)) return;
+  let triedAt = Date.now();
+  setInterval(async () => {
+    const newest = Math.max(triedAt, (readTrainState().lastFetch ?? 0) * 1000);
+    if (Date.now() - newest < DELAY_SAMPLE_MS) return;
+    triedAt = Date.now();
+    try {
+      await refreshGtall({ force: true, ping: false, journeys: false });
+    } catch (error) {
+      logMessage(`Delay sample failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, 30_000);
+}
+
 function currentJourneys(reqUrl) {
   return regionHub.journeys(
     requestedRegions(reqUrl),
@@ -1188,7 +1210,7 @@ async function fetchGtallUpstream(cookie) {
 const EMPTY_LIST_DISTRUST = 10;
 let emptyAnswers = 0;
 
-async function refreshGtall({ force = false, ping = true } = {}) {
+async function refreshGtall({ force = false, ping = true, journeys = true } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const state = {
     lastFetch: 0,
@@ -1256,7 +1278,7 @@ async function refreshGtall({ force = false, ping = true } = {}) {
       logMessage(`Fetched gtall at ${now}, ${state.data.length} trains`);
       delayHistory.observeFeed(state.data);
       try {
-        journeyStore.observe(state.data);
+        if (journeys) journeyStore.observe(state.data);
       } catch (error) {
         logMessage(`Journey update failed: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -2245,4 +2267,5 @@ server.listen(port, '0.0.0.0', () => {
   void stationShapesStore.get();
   setTimeout(warmupRouteGraph, 2_000);
   scheduleJourneySync();
+  scheduleDelaySampling();
 });
