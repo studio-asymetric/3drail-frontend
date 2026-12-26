@@ -46,6 +46,7 @@ import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
 import { classifyPath, NOT_FOUND_HTML } from './staticSite.mjs';
+import { createStationPages, isStationPagePath, stationNeighbors } from './stationPages.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -878,7 +879,7 @@ function gtfsCallsFor(train) {
           }
           gtfsCalls.get(number).add(normalizeStationName(name));
           const list = byTrip.get(row[tripIdx]) ?? [];
-          list.push({ seq: Number(row[seqIdx]) || 0, name, arr: row[arrIdx], dep: row[depIdx] });
+          list.push({ seq: Number(row[seqIdx]) || 0, id: row[stopIdx], name, arr: row[arrIdx], dep: row[depIdx] });
           byTrip.set(row[tripIdx], list);
         });
         byTrip.forEach((list, tripId) => {
@@ -1048,6 +1049,42 @@ function buildStationsBody() {
   });
 }
 
+/** Slovakia's station list, rebuilt when the live data has taught us something new. */
+function currentStationsBody() {
+  if (!stationsBody || stationsBody.version !== stationStore.version()) {
+    const version = stationStore.version();
+    stationsBody = { version, body: buildStationsBody() };
+  }
+  return stationsBody;
+}
+
+// --- Station pages (/stanica/<name>), rendered here for people and search engines ---
+let neighborIndex = null;
+let stationRows = null; // { version, rows }
+
+const stationPages = createStationPages({
+  stations: () => {
+    const { version, body } = currentStationsBody();
+    if (stationRows?.version !== version) {
+      stationRows = { version, rows: JSON.parse(body).stations };
+    }
+    return { key: version, rows: stationRows.rows };
+  },
+  border: () => borderStore.get(),
+  neighbors: () => {
+    if (!neighborIndex) {
+      gtfsCallsFor('0'); // makes sure the GTFS index is built
+      neighborIndex = stationNeighbors([...(gtfsTrips?.values() ?? [])].flat().map((trip) => trip.stops));
+    }
+    return neighborIndex;
+  },
+  board: (name, arrivals) => fetchStationBoard(name, arrivals),
+  origin: (process.env.VITE_SITE_URL ?? PRIMARY_ORIGIN).replace(/\/+$/, ''),
+  notFoundHtml: NOT_FOUND_HTML,
+  send: sendCompressed,
+  log: logMessage,
+});
+
 function sendRegionPending(res) {
   sendJson(res, 202, { status: 'building', retryMs: 4000, elements: [], stations: [] });
 }
@@ -1063,11 +1100,7 @@ function handleStations(req, res, reqUrl) {
     return;
   }
   try {
-    // rebuilt when the live data has taught us something new
-    if (!stationsBody || stationsBody.version !== stationStore.version()) {
-      const version = stationStore.version();
-      stationsBody = { version, body: buildStationsBody() };
-    }
+    currentStationsBody();
     sendReusable(
       req,
       res,
@@ -2083,6 +2116,11 @@ const server = http.createServer(async (req, res) => {
     if (classifyPath(reqUrl.pathname).kind === 'api-not-found') {
       res.setHeader('X-Robots-Tag', 'noindex');
       sendJson(res, 404, { error: 'not_found' });
+      return;
+    }
+
+    if (isStationPagePath(reqUrl.pathname)) {
+      await stationPages(reqUrl, res);
       return;
     }
 

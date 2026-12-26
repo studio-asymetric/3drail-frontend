@@ -4,6 +4,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { pageForPath, renderIndexHtml, robotsTxt, sitemapXml, SEO_PAGES } from './src/seoCopy';
 import { classifyPath, devPageMiss, NOT_FOUND_HTML } from './proxy/staticSite.mjs';
+import { isStationPagePath } from './proxy/stationPages.mjs';
 
 
 /**
@@ -58,7 +59,8 @@ function seoPlugin(): Plugin {
           res.end();
           return;
         }
-        if (devPageMiss(pathname)) {
+        // station pages are rendered by the proxy (see server.proxy below)
+        if (devPageMiss(pathname) && !isStationPagePath(pathname)) {
           res.statusCode = 404;
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.setHeader('X-Robots-Tag', 'noindex');
@@ -140,6 +142,9 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
         rewrite: (path) => path,
+      },
+      '^/(stanica(/|$)|sitemap-stations\\.xml)': {
+        target: process.env.PROXY_TARGET ?? 'http://127.0.0.1:3001',
       },
       '/proxy': {
         // PROXY_TARGET lets a second dev server talk to a second proxy (testing a new proxy build).

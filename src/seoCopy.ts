@@ -29,6 +29,7 @@ const NAV = `<nav aria-label="Mapy">
 <a href="/">Poloha vlakov na Slovensku</a>
 <a href="/pid">Poloha vlakov PID, Praha</a>
 <a href="/jmk">Poloha vlakov JMK, Brno</a>
+<a href="/stanica">Stanice a odchody vlakov</a>
 </nav>`;
 
 export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
@@ -328,7 +329,7 @@ export function sitemapXml(siteUrl: string): string {
 
 export function robotsTxt(siteUrl: string): string {
   const origin = siteUrl.replace(/\/+$/, '');
-  return ['User-agent: *', 'Allow: /', 'Disallow: /proxy/', 'Disallow: /api/', '', `Sitemap: ${origin}/sitemap.xml`, ''].join(
+  return ['User-agent: *', 'Allow: /', 'Disallow: /proxy/', 'Disallow: /api/', '', `Sitemap: ${origin}/sitemap.xml`, `Sitemap: ${origin}/sitemap-stations.xml`, ''].join(
     '\n'
   );
 }
