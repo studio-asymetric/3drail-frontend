@@ -39,6 +39,7 @@ import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_
 import { createDetailRoutes, createTraceWorker } from './detailRoute.mjs';
 import { createLegChecks } from './legChecks.mjs';
 import { createStationStore } from './stationStore.mjs';
+import { createDelayHistory } from './delayHistory.mjs';
 import { createBorderStore } from './borderStore.mjs';
 import { createStationShapesStore } from './stationShapesStore.mjs';
 import { nameStationBuildings } from './stationBuildings.mjs';
@@ -567,9 +568,26 @@ const stationStore = createStationStore({
 });
 stationStore.load();
 
+// How late each train was, day by day, from what is fetched anyway.
+const delayHistory = createDelayHistory({
+  dir: process.env.DELAY_HISTORY_DIR ?? path.join(path.dirname(config.cacheFile), 'delay-history'),
+  keepDays: Number(process.env.DELAY_HISTORY_DAYS) || undefined,
+  log: logMessage,
+});
+// a redeploy stops the process: write what is still in memory first
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    delayHistory.flush();
+    process.exit(0);
+  });
+}
+
 // Every running train's route and timetable, kept across restarts in /data.
 const journeyStore = createJourneyStore({
-  onStops: (train, stops, points) => stationStore.observe(train, stops, points),
+  onStops: (train, stops, points) => {
+    stationStore.observe(train, stops, points);
+    delayHistory.observeStops(train, stops);
+  },
   file: path.join(path.dirname(config.cacheFile), 'journeys.json'),
   log: logMessage,
   legChecks: {
@@ -1236,6 +1254,7 @@ async function refreshGtall({ force = false, ping = true } = {}) {
       state.error = null;
       state.raw = null;
       logMessage(`Fetched gtall at ${now}, ${state.data.length} trains`);
+      delayHistory.observeFeed(state.data);
       try {
         journeyStore.observe(state.data);
       } catch (error) {
@@ -1946,6 +1965,16 @@ async function handleDetail(reqUrl, res) {
   }
 }
 
+async function handleDelayHistory(reqUrl, res) {
+  const train = reqUrl.searchParams.get('train') ?? '';
+  const station = (reqUrl.searchParams.get('station') ?? '').trim();
+  if (!/^\d{1,8}$/.test(train) || station.length > 120) {
+    sendJson(res, 400, { error: 'Missing train number' });
+    return;
+  }
+  sendJson(res, 200, await delayHistory.usualDelay(train, { station, days: reqUrl.searchParams.get('days') }));
+}
+
 async function handleStationBoard(reqUrl, res) {
   // Prague's boards come from idos.cz, Slovakia's from cp.sk (same system, same page layout).
   const regional = requestedRegions(reqUrl).length > 0;
@@ -2116,6 +2145,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (mode === 'detail') {
       await handleDetail(reqUrl, res);
+      return;
+    }
+    if (mode === 'delay-history') {
+      await handleDelayHistory(reqUrl, res);
       return;
     }
     if (mode === 'journeys') {
