@@ -4,13 +4,22 @@ import { classifyPath, devPageMiss, NOT_FOUND_HTML } from '../../proxy/staticSit
 describe('classifyPath', () => {
   it('serves the three maps and redirects their aliases', () => {
     expect(classifyPath('/')).toEqual({ kind: 'spa', file: 'index.html' });
-    expect(classifyPath('/pid')).toEqual({ kind: 'spa', file: 'pid.html' });
-    expect(classifyPath('/jmk')).toEqual({ kind: 'spa', file: 'jmk.html' });
-    expect(classifyPath('/pid/')).toEqual({ kind: 'redirect', to: '/pid' });
-    expect(classifyPath('/jmk/')).toEqual({ kind: 'redirect', to: '/jmk' });
-    expect(classifyPath('/PID')).toEqual({ kind: 'redirect', to: '/pid' });
+    expect(classifyPath('/praha')).toEqual({ kind: 'spa', file: 'praha.html' });
+    expect(classifyPath('/brno')).toEqual({ kind: 'spa', file: 'brno.html' });
+    for (const alias of ['/praha/', '/Praha', '/praha.html']) {
+      expect(classifyPath(alias)).toEqual({ kind: 'redirect', to: '/praha' });
+    }
     expect(classifyPath('/index.html')).toEqual({ kind: 'redirect', to: '/' });
-    expect(classifyPath('/pid.html')).toEqual({ kind: 'redirect', to: '/pid' });
+  });
+
+  it('moves the old Prague and Brno addresses in one step', () => {
+    for (const old of ['/pid', '/pid/', '/PID', '/pid.html']) {
+      expect(classifyPath(old)).toEqual({ kind: 'redirect', to: '/praha' });
+    }
+    for (const old of ['/jmk', '/jmk/', '/JMK', '/jmk.html']) {
+      expect(classifyPath(old)).toEqual({ kind: 'redirect', to: '/brno' });
+    }
+    expect(classifyPath('/pid/x')).toEqual({ kind: 'file', file: 'pid/x' });
   });
 
   it('does not treat unknown pages or /api as the homepage', () => {
@@ -25,7 +34,7 @@ describe('classifyPath', () => {
   it('marks extensionless dev urls as misses and keeps the 404 out of the index', () => {
     expect(devPageMiss('/zz-xyz-1')).toBe(true);
     expect(devPageMiss('/about')).toBe(true);
-    expect(devPageMiss('/pid')).toBe(false);
+    expect(devPageMiss('/praha')).toBe(false);
     expect(devPageMiss('/src/main.tsx')).toBe(false);
     expect(devPageMiss('/@vite/client')).toBe(false);
     expect(NOT_FOUND_HTML).toContain('noindex');

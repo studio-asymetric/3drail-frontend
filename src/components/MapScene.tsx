@@ -94,7 +94,7 @@ import {
   waysToLineCollection,
 } from '../data/railGeoJson';
 
-/** What the view may pan over: the region on this page (Slovakia, or Prague with /pid). */
+/** What the view may pan over: the region on this page (Slovakia, or Prague with /praha). */
 const VIEW_BOUNDS = REGION.bounds;
 /**
  * Buses, trams and metro: zoomed in to DOT_ZOOM they are full pills like the trains. Between

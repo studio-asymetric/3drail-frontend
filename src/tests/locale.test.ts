@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyFor, detectLocale } from '../i18n';
+import { copyFor, detectLocale, firstLocale } from '../i18n';
 
 const visitor = (timeZone: string, languages: string[]) => {
   vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(
@@ -33,6 +33,15 @@ describe('the language a first-time visitor gets', () => {
     expect(detectLocale()).toBe('en');
     visitor('Europe/Berlin', ['de-DE']);
     expect(detectLocale()).toBe('en');
+  });
+
+  it('is Czech on the Prague and Brno pages, except for a Slovak visitor', () => {
+    visitor('America/New_York', ['en-US']);
+    expect(firstLocale('pid')).toBe('cs');
+    expect(firstLocale('jmk')).toBe('cs');
+    expect(firstLocale('sk')).toBe('en');
+    visitor('Europe/Bratislava', ['en-US']);
+    expect(firstLocale('pid')).toBe('sk');
   });
 });
 

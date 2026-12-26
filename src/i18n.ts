@@ -1,3 +1,5 @@
+import { REGION_ID, type RegionId } from './region';
+
 export type AppLocale = 'sk' | 'cs' | 'en';
 
 export const LOCALE_STORAGE_KEY = 'railatlas-locale';
@@ -31,6 +33,15 @@ export function detectLocale(): AppLocale {
   return 'en';
 }
 
+/**
+ * The Prague and Brno pages are Czech: there a first visit is in Czech, except for a Slovak visitor.
+ * This is also what a search engine sees when it runs the page.
+ */
+export function firstLocale(region: RegionId = REGION_ID): AppLocale {
+  const detected = detectLocale();
+  return region !== 'sk' && detected !== 'sk' ? 'cs' : detected;
+}
+
 export function readStoredLocale(): AppLocale {
   try {
     const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
@@ -40,7 +51,7 @@ export function readStoredLocale(): AppLocale {
   } catch {
     // no storage: detect
   }
-  return detectLocale();
+  return firstLocale();
 }
 
 /** Intl / HTML language tag of a locale. */
