@@ -18,8 +18,6 @@ const BOARD_ROWS = 20;
 const NEARBY_COUNT = 6;
 const NEARBY_METERS = 25_000;
 const CONNECTED_COUNT = 8;
-/** cp.sk answers a halt's name with the buses of the village too: those are not trains. */
-const NOT_A_TRAIN = /^(bus|tram|trol|trolejbus|metro|lan|loď)(\s|$)/i;
 
 export function isStationPagePath(pathname) {
   return pathname === STATION_SITEMAP_PATH || /^\/stanica(\/|$)/i.test(pathname);
@@ -184,7 +182,7 @@ function boardHtml(index, station, board, arrivals, now) {
   if (!board) {
     return `${heading}\n<p>Tabuľu sa teraz nepodarilo načítať. Skúste stránku obnoviť o chvíľu.</p>`;
   }
-  const rows = board.rows.filter((row) => !NOT_A_TRAIN.test(row.code)).slice(0, BOARD_ROWS);
+  const rows = board.rows.slice(0, BOARD_ROWS);
   if (rows.length === 0) {
     return `${heading}\n<p>Tabuľa teraz neuvádza žiadny ${arrivals ? 'prichádzajúci' : 'odchádzajúci'} vlak.</p>`;
   }

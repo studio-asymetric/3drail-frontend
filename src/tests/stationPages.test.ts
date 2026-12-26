@@ -25,12 +25,11 @@ const rows = [
 
 function setup({ outline = border as number[][] | null, fail = false } = {}) {
   let time = Date.UTC(2026, 11, 26, 10, 0);
-  const board = vi.fn(async (_name: string, arrivals: boolean) => {
+  const board = vi.fn(async (_name: string, _arrivals: boolean) => {
     if (fail) throw new Error('down');
     return {
       rows: [
         { time: '11:05', datetime: '26.12.2026 11:05:00', code: 'Os 7547', destination: 'Žiar n.Hronom', delayMinutes: 4, delayText: 'Aktuálne meškanie 4 minúty' },
-        { time: '11:10', datetime: '26.12.2026 11:10:00', code: 'Bus 160', destination: arrivals ? 'Obec' : 'Dedina', delayMinutes: 0 },
         { time: '00:10', datetime: '27.12.2026 0:10:00', code: 'R 1 <b>', destination: 'Nikam', delayMinutes: 0, delayText: 'Aktuálne bez meškania' },
       ],
     };
@@ -97,8 +96,6 @@ describe('station pages', () => {
     expect(page.body).toContain('/?station=%C5%BDilina&amp;sid=1');
     expect(page.body).toContain('27. 12.');
     expect(page.body).toContain('R 1 &lt;b&gt;');
-    expect(page.body).not.toContain('Bus 160');
-    expect(page.body).not.toContain('nástup');
   });
 
   it('asks the board by the name the feed uses, and reuses it for a minute', async () => {

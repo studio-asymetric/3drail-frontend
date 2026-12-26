@@ -35,7 +35,7 @@ import {
   ROUTE_ALGORITHM_VERSION,
   traceRoute,
 } from './railRoute.mjs';
-import { fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_URL } from './cpStationBoard.mjs';
+import { CP_TRAINS_BOARD_URL, fetchStationBoard, IDOS_ALL_BOARD_URL, IDOS_BOARD_URL, IDOS_BRNO_BOARD_URL } from './cpStationBoard.mjs';
 import { createDetailRoutes, createTraceWorker } from './detailRoute.mjs';
 import { createLegChecks } from './legChecks.mjs';
 import { createStationStore } from './stationStore.mjs';
@@ -1078,7 +1078,7 @@ const stationPages = createStationPages({
     }
     return neighborIndex;
   },
-  board: (name, arrivals) => fetchStationBoard(name, arrivals),
+  board: (name, arrivals) => fetchStationBoard(name, arrivals, CP_TRAINS_BOARD_URL),
   origin: (process.env.VITE_SITE_URL ?? PRIMARY_ORIGIN).replace(/\/+$/, ''),
   notFoundHtml: NOT_FOUND_HTML,
   send: sendCompressed,
