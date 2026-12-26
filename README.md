@@ -39,6 +39,8 @@ Mount a persistent volume at `/data` so the train cache and the railway-vector c
 | `OSM_CACHE_DIR` | `/data/osm-cache` |
 | `PROXY_CACHE_FILE` | `/data/cache.json` |
 | `PROXY_LOG_FILE` | `/data/proxy.log` |
+| `DELAY_HISTORY_DIR` | `/data/delay-history` (next to the train cache) |
+| `DELAY_HISTORY_DAYS` | `400` (older days are deleted) |
 | `MAPTILER_KEY` | MapTiler Cloud key for rail-vector extraction (not required for the basemap) |
 
 Set `MAPTILER_KEY` in Coolify so railway geometry can be built from MapTiler extracts. The basemap itself uses OpenFreeMap and does not need that key. After the first visit the tiles are kept on disk.
