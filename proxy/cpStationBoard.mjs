@@ -1,4 +1,6 @@
 const CP_BOARD_URL = 'https://cp.sk/vlakbusmhd/odchody/';
+/** Trains only: the board above answers some halts' names with the village's buses. */
+export const CP_TRAINS_BOARD_URL = 'https://cp.sk/vlak/odchody/';
 /** Czech trains (the same system and page layout as cp.sk): Prague's boards come from here. */
 export const IDOS_BOARD_URL = 'https://idos.cz/vlaky/odjezdy/';
 /** The same for every kind of vehicle (trams, metro, buses): the boards of Prague's other stops. */
