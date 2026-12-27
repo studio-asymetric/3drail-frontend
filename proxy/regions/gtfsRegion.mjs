@@ -14,33 +14,11 @@ import zlib from 'node:zlib';
 import { encodePolyline } from '../railRoute.mjs';
 import { locateStops } from '../journeys.mjs';
 import { packRails } from '../packRails.mjs';
+import { readShapes, readStopTimes, splitCsv } from './compactTimetable.mjs';
 
 const LAT_METERS = 110_574;
 const LNG_METERS_AT_EQUATOR = 111_320;
 const EDGE_MS = 5 * 60_000;
-
-function splitCsv(line) {
-  const out = [];
-  let cur = '';
-  let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          cur += '"';
-          i += 1;
-        } else quoted = false;
-      } else cur += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') {
-      out.push(cur);
-      cur = '';
-    } else cur += ch;
-  }
-  out.push(cur);
-  return out;
-}
 
 function readCsv(file, onRow) {
   const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
@@ -73,11 +51,6 @@ function clock(sec) {
   const s = ((Math.round(sec) % 86400) + 86400) % 86400;
   return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 }
-
-const timeToSec = (text) => {
-  const m = String(text).match(/^(\d+):(\d{2}):(\d{2})$/);
-  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
-};
 
 /** Epoch ms of local midnight of `ymd` (YYYYMMDD) in `tz`: noon local minus twelve hours. */
 function localMidnight(ymd, tz) {
@@ -147,8 +120,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
   const services = new Map(); // service_id -> { days[7 mon..sun], start, end }
   const added = new Map(); // service_id -> Set(ymd)
   const removed = new Map();
-  const trips = new Map(); // trip_id -> { id, routeId, serviceId, head, shapeId, stops: [] }
-  const shapesRaw = new Map(); // shape_id -> [[lat,lng,seq]]
+  const trips = new Map(); // trip_id -> { id, routeId, serviceId, head, shapeId }
 
   readCsv(path.join(dir, 'stops.txt'), (r) =>
     stops.set(r.stop_id, { name: r.stop_name, lat: Number(r.stop_lat), lng: Number(r.stop_lon) })
@@ -180,25 +152,13 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       serviceId: r.service_id,
       head: r.trip_headsign,
       shapeId: r.shape_id,
-      stops: [],
     })
   );
-  readCsv(path.join(dir, 'stop_times.txt'), (r) => {
-    const trip = trips.get(r.trip_id);
-    if (!trip) return;
-    trip.stops.push({
-      seq: Number(r.stop_sequence),
-      stopId: r.stop_id,
-      arr: timeToSec(r.arrival_time),
-      dep: timeToSec(r.departure_time),
-    });
-  });
-  readCsv(path.join(dir, 'shapes.txt'), (r) => {
-    let list = shapesRaw.get(r.shape_id);
-    if (!list) shapesRaw.set(r.shape_id, (list = []));
-    list.push([Number(r.shape_pt_lat), Number(r.shape_pt_lon), Number(r.shape_pt_sequence)]);
-  });
-  trips.forEach((trip) => trip.stops.sort((a, b) => a.seq - b.seq));
+  const stopTimes = readStopTimes(path.join(dir, 'stop_times.txt'), trips);
+  /** The stops of a trip, in order: [{ seq, stopId, arr, dep }]. */
+  const stopsOf = (trip) => stopTimes.stops(trip.id);
+  const shapesRaw = readShapes(path.join(dir, 'shapes.txt'));
+  const redrawn = new Map(); // shape_id -> [[lat,lng]], lines replaced by setShape()
   log(`GTFS region: ${trips.size} trips, ${stops.size} stops, ${shapesRaw.size} shapes`);
 
   /** shape_id -> { line [[lat,lng]], cum, encoded } */
@@ -206,12 +166,11 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
   function shapeOf(id) {
     let shape = shapeCache.get(id);
     if (shape === undefined) {
-      const raw = shapesRaw.get(id);
+      const raw = redrawn.get(id) ?? shapesRaw.points(id);
       if (!raw || raw.length < 2) {
         shape = null;
       } else {
-        raw.sort((a, b) => a[2] - b[2]);
-        const line = simplifyLine(raw.map(([lat, lng]) => [lat, lng]));
+        const line = simplifyLine(raw);
         const cum = new Float64Array(line.length);
         for (let i = 1; i < line.length; i += 1) {
           cum[i] = cum[i - 1] + meters(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]);
@@ -225,12 +184,12 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
 
   /** trip_id -> stops located along its shape (computed once). */
   const locatedCache = new Map();
-  function locatedOf(trip) {
+  function locatedOf({ trip, stops: tripStops }) {
     if (locatedCache.has(trip.id)) return locatedCache.get(trip.id);
     const shape = shapeOf(trip.shapeId);
     let result = null;
     if (shape) {
-      const points = trip.stops.map((s) => stops.get(s.stopId) ?? { lat: NaN, lng: NaN });
+      const points = tripStops.map((s) => stops.get(s.stopId) ?? { lat: NaN, lng: NaN });
       result = locateStops(shape.line, shape.cum, points);
     }
     locatedCache.set(trip.id, result);
@@ -263,7 +222,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     return scheduled(nowMs).filter((entry) => typeOf(entry.trip) === 2 || live.has(entry.key));
   }
 
-  /** Every trip running at `nowMs` by the timetable: { trip, key, midnight (epoch ms of local midnight), ymd }. */
+  /** Every trip running at `nowMs` by the timetable: { trip, stops, key, midnight (epoch ms of local midnight), ymd }. */
   function scheduled(nowMs = Date.now()) {
     if (nowMs - activeCache.at < 10_000) return activeCache.list;
     const list = [];
@@ -272,12 +231,11 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       const midnight = localMidnight(ymd, tz);
       const weekday = (new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay() + 6) % 7;
       trips.forEach((trip) => {
-        if (trip.stops.length < 2 || !serviceRuns(trip.serviceId, ymd, weekday)) return;
-        const first = trip.stops[0].dep ?? trip.stops[0].arr;
-        const last = trip.stops[trip.stops.length - 1].arr ?? trip.stops[trip.stops.length - 1].dep;
+        if (stopTimes.count(trip.id) < 2 || !serviceRuns(trip.serviceId, ymd, weekday)) return;
+        const [first, last] = stopTimes.span(trip.id);
         if (first == null || last == null) return;
         if (nowMs < midnight + first * 1000 - EDGE_MS || nowMs > midnight + last * 1000 + EDGE_MS) return;
-        list.push({ trip, key: keyOf(trip, ymd), midnight, ymd });
+        list.push({ trip, stops: stopsOf(trip), key: keyOf(trip, ymd), midnight, ymd });
       });
     }
     activeCache = { at: nowMs, list };
@@ -288,13 +246,13 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
   function simulate(entry, nowMs, delaySec = 0) {
     const { trip, midnight } = entry;
     const shape = shapeOf(trip.shapeId);
-    const located = locatedOf(trip);
+    const located = locatedOf(entry);
     if (!shape || !located) return null;
     const t = (nowMs - delaySec * 1000 - midnight) / 1000;
     let lastIdx = 0;
     let along = null;
     const pts = [];
-    trip.stops.forEach((s, i) => {
+    entry.stops.forEach((s, i) => {
       const at = located[i];
       if (at != null) pts.push({ i, at, arr: s.arr ?? s.dep, dep: s.dep ?? s.arr });
     });
@@ -472,7 +430,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       return {
         type: typeOf(trip),
         shapeId: trip.shapeId,
-        stops: trip.stops.map((s) => ({ id: s.stopId, ...(stops.get(s.stopId) ?? { name: '', lat: NaN, lng: NaN }) })),
+        stops: stopsOf(trip).map((s) => ({ id: s.stopId, ...(stops.get(s.stopId) ?? { name: '', lat: NaN, lng: NaN }) })),
       };
     },
     /** Every distinct stop pattern with its shape: [{ type, shapeId, stops }] (one trip stands for all that share a shape). */
@@ -483,7 +441,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         byShape.set(trip.shapeId, {
           type: typeOf(trip),
           shapeId: trip.shapeId,
-          stops: trip.stops.map((s) => ({ id: s.stopId, ...(stops.get(s.stopId) ?? { name: '', lat: NaN, lng: NaN }) })),
+          stops: stopsOf(trip).map((s) => ({ id: s.stopId, ...(stops.get(s.stopId) ?? { name: '', lat: NaN, lng: NaN }) })),
         });
       });
       return [...byShape.values()];
@@ -509,7 +467,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     },
     /** Replaces the line of a shape (a better route found from live positions); the journeys payload follows. */
     setShape(shapeId, line) {
-      shapesRaw.set(shapeId, line.map(([lat, lng], i) => [lat, lng, i + 1]));
+      redrawn.set(shapeId, line.map(([lat, lng]) => [lat, lng]));
       shapeCache.delete(shapeId);
       locatedCache.clear();
     },
@@ -537,14 +495,14 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         const sim = simulate(entry, nowMs, delaySec);
         if (!sim) continue;
         // With a live report the vehicle's own last stop and "standing at it" decide, not the clock.
-        const liveIdx = lv?.lastSeq != null ? entry.trip.stops.findIndex((stop) => stop.seq === lv.lastSeq) : -1;
+        const liveIdx = lv?.lastSeq != null ? entry.stops.findIndex((stop) => stop.seq === lv.lastSeq) : -1;
         const lastIdx = liveIdx >= 0 ? liveIdx : sim.lastIdx;
-        const departed = liveIdx >= 0 ? !lv.atStop : sim.t >= (entry.trip.stops[lastIdx].dep ?? 0);
+        const departed = liveIdx >= 0 ? !lv.atStop : sim.t >= (entry.stops[lastIdx].dep ?? 0);
         const route = routes.get(entry.trip.routeId);
-        const first = entry.trip.stops[0];
-        const last = entry.trip.stops[entry.trip.stops.length - 1];
+        const first = entry.stops[0];
+        const last = entry.stops[entry.stops.length - 1];
         const name = (id) => stops.get(id)?.name ?? '';
-        const next = entry.trip.stops[Math.min(lastIdx + 1, entry.trip.stops.length - 1)];
+        const next = entry.stops[Math.min(lastIdx + 1, entry.stops.length - 1)];
         const delayMin = Math.round(delaySec / 60);
         rows.push({
           CisloVlaku: entry.key,
@@ -561,7 +519,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
           MeskaSkutocne: delayMin,
           MeskaSek: lv && lv.exactDelay !== false ? delaySec : undefined,
           MeskaColor: delayMin > 5 ? 'red' : delayMin > 1 ? 'orange' : 'green',
-          InfoZoStanice: name(entry.trip.stops[lastIdx].stopId),
+          InfoZoStanice: name(entry.stops[lastIdx].stopId),
           NextStation: name(next.stopId),
           Cas: '',
           CasPlan: '',
@@ -585,15 +543,15 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       const journeys = [];
       for (const entry of active(nowMs)) {
         const shape = shapeOf(entry.trip.shapeId);
-        const located = locatedOf(entry.trip);
+        const located = locatedOf(entry);
         if (!shape || !located) continue;
         // one route entry per (shape, stop pattern): `at` is indexed by the trip's own stops
-        const sig = `${entry.trip.shapeId}:${entry.trip.stops.length}:${entry.trip.stops[0].stopId}`;
+        const sig = `${entry.trip.shapeId}:${entry.stops.length}:${entry.stops[0].stopId}`;
         if (!routesOut[sig]) {
           routesOut[sig] = { line: shape.encoded, at: located, ok: true };
         }
         const timed = [];
-        entry.trip.stops.forEach((s, i) => {
+        entry.stops.forEach((s, i) => {
           if (located[i] == null) return;
           timed.push([
             Math.round(located[i]),
@@ -619,7 +577,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       const lv = live.get(key);
       const delay = lv?.delaySec ?? 0;
       const sim = simulate(entry, nowMs, delay);
-      const rows = entry.trip.stops.map((s, i) => {
+      const rows = entry.stops.map((s, i) => {
         const dep = s.dep ?? s.arr;
         const arr = s.arr ?? s.dep;
         const state = !sim ? 'ahead' : i < sim.lastIdx ? 'passed' : i === sim.lastIdx ? 'current' : 'ahead';
@@ -642,7 +600,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       trips.forEach((trip) => {
         if (typeOf(trip) !== 2) return; // stations are the railway's
         const seen = new Set();
-        trip.stops.forEach((s) => {
+        stopsOf(trip).forEach((s) => {
           const stop = stops.get(s.stopId);
           if (!stop || seen.has(stop.name)) return;
           seen.add(stop.name);
@@ -745,7 +703,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       trips.forEach((trip) => {
         if (typeOf(trip) === 2 && trip.shapeId) railShapes.add(trip.shapeId);
       });
-      shapesRaw.forEach((_, id) => {
+      shapesRaw.ids().forEach((id) => {
         if (!railShapes.has(id)) return; // the rail network is not the tram lines
         const shape = shapeOf(id);
         if (!shape) return;
