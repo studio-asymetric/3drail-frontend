@@ -10,6 +10,7 @@ export interface MenuCopy {
   menuAppearance: string;
   menuDarkMode: string;
   menuAbout: string;
+  menuStations: string;
   menuShow: string;
   modeNames: Record<VehicleMode, string>;
   menuStudio: string;
@@ -234,6 +235,12 @@ export const MainMenu: React.FC<Props> = ({ open, onClose, copy, locale, onLocal
           <button type="button" className="menu__row-link menu__row-link--about" onClick={onAbout}>
             {copy.menuAbout}
           </button>
+          {/* the station pages are Slovak and list Slovak stations only */}
+          {REGION_ID === 'sk' && (
+            <a className="menu__row-link" href="/stanica">
+              {copy.menuStations}
+            </a>
+          )}
           <a className="menu__row-link" href="https://asymetric.studio" target="_blank" rel="noopener">
             <span>
               <small>{copy.menuStudio}</small>

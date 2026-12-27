@@ -30,6 +30,7 @@ function setup({ outline = border as number[][] | null, fail = false } = {}) {
     return {
       rows: [
         { time: '11:05', datetime: '26.12.2026 11:05:00', code: 'Os 7547', destination: 'Žiar n.Hronom', delayMinutes: 4, delayText: 'Aktuálne meškanie 4 minúty' },
+        { time: '11:06', datetime: '26.12.2026 11:06:00', code: 'Os 7548', destination: 'Nikam', delayMinutes: 2, delayText: 'Aktuálne meškanie 2 minúty' },
         { time: '00:10', datetime: '27.12.2026 0:10:00', code: 'R 1 <b>', destination: 'Nikam', delayMinutes: 0, delayText: 'Aktuálne bez meškania' },
       ],
     };
@@ -88,7 +89,8 @@ describe('station pages', () => {
     expect(page.body).toContain('<h1>Stanica Žilina: odchody a príchody vlakov</h1>');
     expect(page.body).toContain('<link rel="canonical" href="https://mojvlak.sk/stanica/zilina" />');
     expect(page.body).toContain('"@type":"TrainStation"');
-    expect(page.body).toContain('mešká 4 min');
+    expect(page.body).toContain('<td class="late">mešká 4 min</td>');
+    expect(page.body).toContain('<td class="ok">mešká 2 min</td>');
     expect(page.body).toContain('bez meškania');
     expect(page.body).toContain('<a href="/stanica/ziar-nad-hronom">Žiar n.Hronom</a>');
     expect(page.body).toContain('Priame spojenie');

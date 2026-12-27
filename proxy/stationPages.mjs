@@ -15,6 +15,8 @@ const BOARD_RETRY_MS = 30_000;
 const BOARD_PARALLEL = 6;
 const BOARD_CACHE_LIMIT = 2000;
 const BOARD_ROWS = 20;
+/** Green up to 2 minutes late, like the map (LATE_FROM_MINUTES in src/data/trainService.ts). */
+const LATE_FROM_MINUTES = 3;
 const NEARBY_COUNT = 6;
 const NEARBY_METERS = 25_000;
 const CONNECTED_COUNT = 8;
@@ -171,7 +173,9 @@ export function liveMapPath(station) {
 const bratislavaTime = (at, options) => new Intl.DateTimeFormat('sk-SK', { timeZone: 'Europe/Bratislava', ...options }).format(at);
 
 function delayCell(row) {
-  if (row.delayMinutes > 0) return `<td class="late">mešká ${row.delayMinutes} min</td>`;
+  if (row.delayMinutes > 0) {
+    return `<td class="${row.delayMinutes >= LATE_FROM_MINUTES ? 'late' : 'ok'}">mešká ${row.delayMinutes} min</td>`;
+  }
   if (/bez meškania/i.test(row.delayText ?? '')) return '<td class="ok">bez meškania</td>';
   return row.delayText ? `<td>${escapeHtml(row.delayText)}</td>` : '<td class="muted">–</td>';
 }
