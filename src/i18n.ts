@@ -107,6 +107,7 @@ export type Copy = {
   regionJmk: string;
   menuDarkMode: string;
   menuAbout: string;
+  menuStations: string;
   menuShow: string;
   modeRail: string;
   modeMetro: string;
@@ -221,6 +222,7 @@ const sk: Copy = {
   regionJmk: 'Brno a Juhomoravský kraj (JMK)',
   menuDarkMode: 'Tmavý režim',
   menuAbout: 'O aplikácii',
+  menuStations: 'Stanice a odchody',
   menuShow: 'Zobraziť',
   modeRail: 'Vlaky',
   modeMetro: 'Metro',
@@ -337,6 +339,7 @@ const en: Copy = {
   regionJmk: 'Brno and South Moravia (JMK)',
   menuDarkMode: 'Dark mode',
   menuAbout: 'About the app',
+  menuStations: 'Stations and departures',
   menuShow: 'Show',
   modeRail: 'Trains',
   modeMetro: 'Metro',
@@ -457,6 +460,7 @@ const cs: Copy = {
   regionJmk: 'Brno a Jihomoravský kraj (JMK)',
   menuDarkMode: 'Tmavý režim',
   menuAbout: 'O aplikaci',
+  menuStations: 'Stanice a odjezdy',
   menuShow: 'Zobrazit',
   modeRail: 'Vlaky',
   modeMetro: 'Metro',

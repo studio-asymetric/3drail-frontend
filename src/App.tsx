@@ -2271,6 +2271,7 @@ const App: React.FC = () => {
           menuAppearance: t.menuAppearance,
           menuDarkMode: t.menuDarkMode,
           menuAbout: t.menuAbout,
+          menuStations: t.menuStations,
           menuShow: t.menuShow,
           modeNames: { rail: t.modeRail, metro: t.modeMetro, tram: t.modeTram, trolley: t.modeTrolley, bus: t.modeBus },
           menuStudio: t.menuStudio,
