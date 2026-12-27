@@ -39,7 +39,7 @@ const DESKTOP_QUERY = '(min-width: 801px)';
 
 /**
  * Full-screen menu behind the hamburger. Regions are cards with a sketch of their rail network
- * (each region is a page of its own, "/", "/pid" and "/jmk", so choosing one opens it); language is a
+ * (each region is a page of its own, "/", "/praha" and "/brno", so choosing one opens it); language is a
  * two-way switch and the colour mode a toggle.
  */
 export const MainMenu: React.FC<Props> = ({ open, onClose, copy, locale, onLocale, theme, onTheme, onAbout, modes, onToggleMode, logo }) => {

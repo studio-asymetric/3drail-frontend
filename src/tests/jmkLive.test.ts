@@ -7,9 +7,11 @@ import { regionFromPath } from '../region';
 declare const Buffer: any;
 
 describe('Brno + South Moravia (JMK)', () => {
-  it('opens at /jmk', () => {
+  it('opens at /brno', () => {
+    expect(regionFromPath('/brno')).toBe('jmk');
+    expect(regionFromPath('/brno/')).toBe('jmk');
+    expect(regionFromPath('/praha')).toBe('pid');
     expect(regionFromPath('/jmk')).toBe('jmk');
-    expect(regionFromPath('/jmk/')).toBe('jmk');
     expect(regionFromPath('/pid')).toBe('pid');
     expect(regionFromPath('/')).toBe('sk');
   });
