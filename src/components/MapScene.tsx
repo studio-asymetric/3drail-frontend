@@ -4151,7 +4151,8 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
       offset: [offset.x, offset.y],
       duration: 700,
     });
-  }, [dataset, focusedStation, focusedStationId]);
+    // terrainLoaded: a link straight to a station has it focused before the map is ready
+  }, [dataset, focusedStation, focusedStationId, terrainLoaded]);
 
   useEffect(() => {
     if (!mapViewRef) {
