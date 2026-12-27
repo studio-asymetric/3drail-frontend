@@ -61,13 +61,13 @@ export function seoFor(locale: AppLocale, state: SeoState): { title: string; des
   if (REGION_ID === 'pid') {
     return {
       title: pick(
+        'Poloha vlakov PID — Praha a okolie naživo | Môj Vlak',
         SEO_PAGES.pid.title,
-        'Mapa vlaků Prahy a okolí (PID) živě | Môj Vlak',
         'Live train map of Prague and surroundings (PID) | Môj Vlak'
       ),
       description: pick(
+        'Poloha vlakov PID naživo: Praha a Stredočeský kraj, meškanie, zastávky a trasa. Metro, električky a trolejbusy na tej istej mape. Zadarmo.',
         SEO_PAGES.pid.description,
-        'Poloha vlaků v Praze a Středočeském kraji živě: mapa vlaků PID se zpožděním, zastávkami a trasou každého vlaku.',
         'Where the trains of Prague and Central Bohemia are right now: live PID train positions with delays, stops and the route of each train.'
       ),
     };
@@ -75,13 +75,13 @@ export function seoFor(locale: AppLocale, state: SeoState): { title: string; des
   if (REGION_ID === 'jmk') {
     return {
       title: pick(
+        'Poloha vlakov JMK — Brno a Južná Morava | Môj Vlak',
         SEO_PAGES.jmk.title,
-        'Mapa vlaků a MHD Brna a Jihomoravského kraje (JMK) živě | Môj Vlak',
         'Live train and tram map of Brno and South Moravia (JMK) | Môj Vlak'
       ),
       description: pick(
+        'Poloha vlakov JMK naživo: Brno a Juhomoravský kraj, meškanie a zastávky vlakov, električiek a trolejbusov. Zadarmo, bez registrácie.',
         SEO_PAGES.jmk.description,
-        'Poloha vlaků, tramvají, trolejbusů a autobusů v Brně a Jihomoravském kraji živě: mapa IDS JMK se zpožděním, zastávkami a trasou každého vlaku.',
         'Where the trains, trams, trolleybuses and buses of Brno and South Moravia are right now: live IDS JMK positions with delays, stops and the route of each train.'
       ),
     };

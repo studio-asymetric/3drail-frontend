@@ -1,11 +1,12 @@
 /**
- * Makes public/og-image.png (the picture shown when the site is shared): the look of the train
- * panel, with the logo and a vertical timeline that has the current station on it, over a faint
- * rail map of Slovakia.
+ * Makes the pictures shown when the site is shared, one per map (public/og-image.png for Slovakia,
+ * og-image-praha.png and og-image-brno.png in Czech): the look of the train panel, with the logo and
+ * a vertical timeline that has the current station on it, over a faint rail map of the region.
  *
- *   node scripts/buildOgImage.mjs
+ *   node scripts/buildOgImage.mjs [sk praha brno]
  *
- * Needs Chrome or Edge installed (it renders an HTML page headless and keeps the screenshot).
+ * Needs Chrome, Chromium or Edge (it renders an HTML page headless and keeps the screenshot);
+ * set CHROME_PATH if it is not in the usual place.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,9 +15,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const out = path.join(root, 'public', 'og-image.png');
-
 const BROWSERS = [
+  process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -24,46 +24,97 @@ const BROWSERS = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ];
-const browser = BROWSERS.find((candidate) => fs.existsSync(candidate));
+const browser = BROWSERS.find((candidate) => candidate && fs.existsSync(candidate));
 if (!browser) throw new Error('No Chrome or Edge found');
 
-// the faint rail map behind everything
+// the faint rail maps behind everything
 const sketch = fs.readFileSync(path.join(root, 'src/data/regionSketch.ts'), 'utf8');
-const railsMatch = sketch.match(/"sk":\s*\{[\s\S]*?"rails":\s*"([^"]+)"/);
-const railsPath = railsMatch ? railsMatch[1] : '';
+const railsOf = (region) => sketch.match(new RegExp(`"${region}":\\s*\\{[\\s\\S]*?"rails":\\s*"([^"]+)"`))?.[1] ?? '';
 const logoSvg = fs
   .readFileSync(path.join(root, 'src/logo ex.svg'), 'utf8')
   .replace(/<\?xml[^>]*\?>/, '')
   .replace('<svg ', '<svg class="logo" ');
 const fontUrl = pathToFileURL(path.join(root, 'src/fonts/Geist[wght].woff2')).href;
 
-const stops = [
-  { name: 'Košice', planned: '17:34', actual: '17:34', state: 'passed' },
-  { name: 'Spišské Vlachy', planned: '17:58', actual: '18:14', state: 'current' },
-  { name: 'Poprad-Tatry', planned: '18:21', actual: '18:37', state: 'ahead' },
-  { name: 'Žilina', planned: '20:02', actual: '20:18', state: 'ahead' },
-  { name: 'Bratislava hl. st.', planned: '22:39', actual: '22:55', state: 'ahead' },
-];
+/** One picture per map. The trains and times are examples. */
+const CARDS = {
+  sk: {
+    out: 'og-image.png',
+    region: 'sk',
+    claim: 'Mapa vlakov naživo',
+    text: 'Kde je váš vlak práve teraz, koľko mešká a ktoré zastávky ho čakajú.',
+    train: 'Ex 526',
+    from: 'Kriváň',
+    to: 'Bratislava',
+    delay: 16,
+    delayWord: 'meškanie',
+    stops: [
+      ['Košice', '17:34', '17:34', 'passed'],
+      ['Spišské Vlachy', '17:58', '18:14', 'current'],
+      ['Poprad-Tatry', '18:21', '18:37', 'ahead'],
+      ['Žilina', '20:02', '20:18', 'ahead'],
+      ['Bratislava hl. st.', '22:39', '22:55', 'ahead'],
+    ],
+  },
+  praha: {
+    out: 'og-image-praha.png',
+    region: 'pid',
+    claim: 'Vlaky PID<br>živě na mapě',
+    text: 'Kde je váš vlak právě teď, jaké má zpoždění a které zastávky ho čekají.',
+    train: 'S7',
+    from: 'Praha',
+    to: 'Beroun',
+    delay: 4,
+    delayWord: 'zpoždění',
+    stops: [
+      ['Praha hl. n.', '17:12', '17:12', 'passed'],
+      ['Praha-Smíchov', '17:18', '17:22', 'current'],
+      ['Praha-Radotín', '17:26', '17:30', 'ahead'],
+      ['Řevnice', '17:37', '17:41', 'ahead'],
+      ['Beroun', '17:53', '17:57', 'ahead'],
+    ],
+  },
+  brno: {
+    out: 'og-image-brno.png',
+    region: 'jmk',
+    claim: 'Vlaky IDS JMK<br>živě na mapě',
+    text: 'Kde je váš vlak právě teď, jaké má zpoždění a které zastávky ho čekají.',
+    train: 'S2',
+    from: 'Brno',
+    to: 'Letovice',
+    delay: 3,
+    delayWord: 'zpoždění',
+    stops: [
+      ['Brno hl. n.', '17:09', '17:09', 'passed'],
+      ['Adamov', '17:25', '17:28', 'current'],
+      ['Blansko', '17:31', '17:34', 'ahead'],
+      ['Rájec-Jestřebí', '17:49', '17:52', 'ahead'],
+      ['Letovice', '17:55', '17:58', 'ahead'],
+    ],
+  },
+};
 
-const timeline = stops
-  .map(
-    (stop) => `
-      <li class="stop ${stop.state}">
+const htmlOf = (card) => {
+  const current = card.stops.find((stop) => stop[3] === 'current')[0];
+  const timeline = card.stops
+    .map(
+      ([name, planned, actual, state]) => `
+      <li class="stop ${state}">
         <span class="mark"></span>
-        <span class="name">${stop.name}</span>
-        <span class="times">${stop.planned !== stop.actual ? `<s>${stop.planned}</s>` : ''}<b>${stop.actual}</b></span>
+        <span class="name">${name}</span>
+        <span class="times">${planned !== actual ? `<s>${planned}</s>` : ''}<b>${actual}</b></span>
       </li>`
-  )
-  .join('');
+    )
+    .join('');
 
-const html = `<!doctype html>
+  return `<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
   @font-face { font-family: 'Geist'; src: url('${fontUrl}') format('woff2'); font-weight: 100 900; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 1200px; height: 630px; overflow: hidden; background: #131313; color: #f4f4f4; font-family: 'Geist', system-ui, sans-serif; }
   .bg { position: absolute; inset: 0; background: radial-gradient(1000px 520px at 78% 40%, #232323 0%, #131313 70%); }
-  .rails { position: absolute; left: -90px; top: -40px; width: 1000px; height: 600px; opacity: 0.2; }
+  .rails { position: absolute; left: -90px; top: -40px; width: 1000px; height: 600px; opacity: 0.2; overflow: visible; }
   .rails path { fill: none; stroke: #fff; stroke-width: 0.9; stroke-linecap: round; stroke-linejoin: round; }
   .brand { position: absolute; left: 72px; top: 64px; display: flex; align-items: center; gap: 22px; }
   .logo { height: 62px; width: auto; }
@@ -98,41 +149,47 @@ const html = `<!doctype html>
 </style></head>
 <body>
   <div class="bg"></div>
-  <svg class="rails" viewBox="0 0 200 120" aria-hidden="true"><path d="${railsPath}"/></svg>
+  <svg class="rails" viewBox="0 0 200 120" aria-hidden="true"><path d="${railsOf(card.region)}"/></svg>
   <div class="brand">${logoSvg}<span>Môj Vlak</span></div>
   <div class="claim">
-    <h1>Mapa vlakov naživo</h1>
-    <p>Kde je váš vlak práve teraz, koľko mešká a ktoré zastávky ho čakajú.</p>
+    <h1>${card.claim}</h1>
+    <p>${card.text}</p>
   </div>
   <div class="card">
-    <div class="id"><span class="pill">Ex 526</span><span class="route">Kriváň <i>→</i> Bratislava</span></div>
+    <div class="id"><span class="pill">${card.train}</span><span class="route">${card.from} <i>→</i> ${card.to}</span></div>
     <div class="status">
-      <span class="delay"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 4.4V8l2.4 1.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span><b>16 min</b> meškanie</span></span>
-      <span class="here"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 7.1v4.2M8 5.4h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Spišské Vlachy</span>
+      <span class="delay"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 4.4V8l2.4 1.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span><b>${card.delay} min</b> ${card.delayWord}</span></span>
+      <span class="here"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 7.1v4.2M8 5.4h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>${current}</span>
     </div>
     <div class="rule"></div>
     <ul>${timeline}</ul>
   </div>
 </body></html>`;
+};
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'og-'));
-const page = path.join(dir, 'og.html');
-fs.writeFileSync(page, html);
-const shot = path.join(dir, 'og.png');
-execFileSync(
-  browser,
-  [
-    '--headless=new',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--force-device-scale-factor=1',
-    '--window-size=1200,630',
-    '--virtual-time-budget=4000',
-    `--screenshot=${shot}`,
-    pathToFileURL(page).href,
-  ],
-  { stdio: 'ignore' }
-);
-fs.copyFileSync(shot, out);
-fs.rmSync(dir, { recursive: true, force: true });
-console.log(`written ${out} (${fs.statSync(out).size} bytes)`);
+const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CARDS);
+for (const name of names) {
+  const card = CARDS[name];
+  const out = path.join(root, 'public', card.out);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'og-'));
+  const page = path.join(dir, 'og.html');
+  fs.writeFileSync(page, htmlOf(card));
+  const shot = path.join(dir, 'og.png');
+  execFileSync(
+    browser,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      '--force-device-scale-factor=1',
+      '--window-size=1200,630',
+      '--virtual-time-budget=4000',
+      `--screenshot=${shot}`,
+      pathToFileURL(page).href,
+    ],
+    { stdio: 'ignore' }
+  );
+  fs.copyFileSync(shot, out);
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`written ${out} (${fs.statSync(out).size} bytes)`);
+}

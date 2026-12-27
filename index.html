@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="sk">
+<html lang="%SEO_LANG%">
   <head>
     <meta charset="utf-8" />
     <meta
@@ -29,8 +29,9 @@
       // Ask for the first data now, while the app downloads: src/data/earlyFetch.ts hands the
       // answers over. The addresses must be written exactly as the app asks for them.
       (function (root) {
-        var region = (/^\/(pid|jmk)(\/|$)/i.exec(location.pathname) || [])[1];
-        var query = region ? '&regions=' + region.toLowerCase() + '&only=1' : '';
+        var page = (/^\/(praha|brno|pid|jmk)(\/|$)/i.exec(location.pathname) || [])[1];
+        var region = page && { praha: 'pid', brno: 'jmk', pid: 'pid', jmk: 'jmk' }[page.toLowerCase()];
+        var query = region ? '&regions=' + region + '&only=1' : '';
         var early = (window.__early = {});
         var ask = function (url, options) {
           early[url] = fetch(url, options);
@@ -82,12 +83,12 @@
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Môj Vlak" />
-    <meta property="og:locale" content="sk_SK" />
+    <meta property="og:locale" content="%SEO_OG_LOCALE%" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:url" content="%SEO_CANONICAL%" />
     <meta property="og:title" content="%SEO_TITLE%" />
     <meta property="og:description" content="%SEO_DESCRIPTION%" />
-    <meta property="og:image" content="%SITE_URL%/og-image.png" />
+    <meta property="og:image" content="%SITE_URL%/%SEO_OG_IMAGE%" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -96,7 +97,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="%SEO_TITLE%" />
     <meta name="twitter:description" content="%SEO_DESCRIPTION%" />
-    <meta name="twitter:image" content="%SITE_URL%/og-image.png" />
+    <meta name="twitter:image" content="%SITE_URL%/%SEO_OG_IMAGE%" />
 
     <script type="application/ld+json">%SEO_JSONLD%</script>
   </head>
@@ -106,7 +107,7 @@
     %SEO_MAIN%
     <noscript>
       <p style="font-family: system-ui, sans-serif; text-align: center; padding: 2rem 1rem">
-        Na zobrazenie mapy vlakov je potrebný JavaScript. / The live train map needs JavaScript.
+        %SEO_NOSCRIPT% / The live train map needs JavaScript.
       </p>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>
