@@ -260,6 +260,8 @@ export function pageMainHtml(page: SeoPage): string {
   const links = Object.values(SEO_PAGES)
     .map((other) => `<a href="${other.path}">${escapeHtml(chrome.maps[other.id])}</a>`)
     .join('\n');
+  // station pages are Slovak and exist for Slovak stations only
+  const stations = page.id === 'sk' ? '\n<a href="/stanica">Stanice a odchody vlakov</a>' : '';
   return `<main class="seo-sheet" id="seo-sheet">
 <div class="seo-sheet__body">
 <h1>${escapeHtml(page.h1)}</h1>
@@ -267,7 +269,7 @@ ${blocksHtml(page.blocks)}
 <h2>${chrome.faqHeading}</h2>
 ${faqs}
 <nav aria-label="${chrome.mapsLabel}">
-${links}
+${links}${stations}
 </nav>
 <p lang="en">${escapeHtml(page.english)}</p>
 </div>
@@ -363,7 +365,7 @@ export function sitemapXml(siteUrl: string): string {
 
 export function robotsTxt(siteUrl: string): string {
   const origin = siteUrl.replace(/\/+$/, '');
-  return ['User-agent: *', 'Allow: /', 'Disallow: /proxy/', 'Disallow: /api/', '', `Sitemap: ${origin}/sitemap.xml`, ''].join(
+  return ['User-agent: *', 'Allow: /', 'Disallow: /proxy/', 'Disallow: /api/', '', `Sitemap: ${origin}/sitemap.xml`, `Sitemap: ${origin}/sitemap-stations.xml`, ''].join(
     '\n'
   );
 }
