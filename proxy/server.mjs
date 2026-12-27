@@ -41,6 +41,7 @@ import { createLegChecks } from './legChecks.mjs';
 import { createStationStore } from './stationStore.mjs';
 import { createDelayHistory } from './delayHistory.mjs';
 import { createBorderStore } from './borderStore.mjs';
+import { PASSAGES_QUERY, passagesFromOverpass } from './stationPassages.mjs';
 import { createStationShapesStore } from './stationShapesStore.mjs';
 import { nameStationBuildings } from './stationBuildings.mjs';
 import { createJourneyStore } from './journeys.mjs';
@@ -459,6 +460,16 @@ const stationShapesStore = createStationShapesStore({
   log: logMessage,
 });
 
+// Underpasses, stairs and lifts: asked for on their own, after the platforms, and optional.
+const stationPassagesStore = createStationShapesStore({
+  file: path.join(path.dirname(config.cacheFile), 'station-passages.json'),
+  log: logMessage,
+  query: PASSAGES_QUERY,
+  parse: passagesFromOverpass,
+  minFeatures: 100,
+  label: 'Station passages',
+});
+
 // The shapes with each station building named after its station. Worked out again only when
 // OpenStreetMap's shapes were refreshed or the station positions changed.
 let namedShapes = null; // { key, body }
@@ -474,11 +485,15 @@ async function handleStationShapes(res) {
       const version = stationStore.version();
       stationsBody = { version, body: buildStationsBody() };
     }
-    const key = `${shapes.fetchedAt}-${stationsBody.version}`;
+    // null until the first answer: the plan is then sent without them
+    const passages = await stationPassagesStore.get();
+    const key = `${shapes.fetchedAt}-${passages?.fetchedAt ?? 0}-${stationsBody.version}`;
     if (namedShapes?.key !== key) {
       const rows = JSON.parse(stationsBody.body).stations ?? [];
       const stations = rows.map((row) => ({ name: row[1], lat: row[2], lng: row[3] }));
-      namedShapes = { key, body: JSON.stringify(nameStationBuildings(shapes.collection, stations)) };
+      const named = nameStationBuildings(shapes.collection, stations);
+      if (passages) named.features.push(...passages.collection.features);
+      namedShapes = { key, body: JSON.stringify(named) };
     }
     sendCompressed(
       res,
@@ -2302,7 +2317,10 @@ server.listen(port, '0.0.0.0', () => {
   console.log(`3D Railmap proxy listening on http://0.0.0.0:${port}`);
   warmupNetworkPack();
   void preparedDisplayRails().catch(() => undefined); // asks for the border too
-  void stationShapesStore.get();
+  void stationShapesStore
+    .get()
+    .then(() => stationShapesStore.settled())
+    .then(() => stationPassagesStore.get());
   setTimeout(warmupRouteGraph, 2_000);
   scheduleJourneySync();
   scheduleDelaySampling();
