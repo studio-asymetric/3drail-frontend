@@ -474,7 +474,7 @@ const stationPassagesStore = createStationShapesStore({
 // OpenStreetMap's shapes were refreshed or the station positions changed.
 let namedShapes = null; // { key, body }
 
-async function handleStationShapes(res) {
+async function handleStationShapes(req, res) {
   const shapes = await stationShapesStore.get();
   if (!shapes) {
     sendJson(res, 503, { error: 'station shapes not available yet' });
@@ -495,12 +495,14 @@ async function handleStationShapes(res) {
       if (passages) named.features.push(...passages.collection.features);
       namedShapes = { key, body: JSON.stringify(named) };
     }
-    sendCompressed(
+    // Checked on every visit (a 304 when nothing changed): kept for a fixed time instead, plans from
+    // before an update stay on screen even after a hard refresh, which misses requests this late.
+    sendReusable(
+      req,
       res,
-      200,
       namedShapes.body,
       'application/geo+json; charset=utf-8',
-      { 'Cache-Control': 'public, max-age=3600' },
+      'no-cache',
       `station-shapes-${key}`
     );
   } catch (error) {
@@ -2286,7 +2288,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (mode === 'station-shapes') {
-      await handleStationShapes(res);
+      await handleStationShapes(req, res);
       return;
     }
     if (mode === 'disruptions') {

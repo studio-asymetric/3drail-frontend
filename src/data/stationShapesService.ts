@@ -14,6 +14,7 @@ export function fetchStationShapes(): Promise<FeatureCollection | null> {
   pending ??= (async () => {
     try {
       const response = await fetch('/proxy/station-shapes?mode=station-shapes', {
+        cache: 'no-cache', // ask whether a saved copy is still current before using it
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) return null;
