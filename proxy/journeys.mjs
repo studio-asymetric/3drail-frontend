@@ -693,6 +693,24 @@ export function createJourneyStore({
       return body;
     },
 
+    /** Where the running trains are due to stop between two moments, their delay counted in. */
+    calls(fromMs, toMs, nowMs = Date.now()) {
+      const out = [];
+      live.forEach((entry, train) => {
+        const timetable = timetables.get(train);
+        if (!current.has(train) || !timetable || timetable.sig !== entry.sig) return;
+        const epochs = scheduleEpochs(timetable.stops, entry.anchorIndex, entry.anchorText, nowMs);
+        const kinds = timetable.stops.every((stop) => stop.kind) ? timetable.stops : classify(train, timetable.stops);
+        timetable.stops.forEach((stop, index) => {
+          const at = epochs[index].arr ?? epochs[index].dep;
+          if (at == null || kinds[index].kind !== 'stop') return;
+          const due = (at + Math.max(0, entry.delay) * 60) * 1000;
+          if (due >= fromMs && due <= toMs) out.push({ train, name: stop.name, delay: entry.delay });
+        });
+      });
+      return out;
+    },
+
     /**
      * A stop list fetched for someone who opened the train: kept as its timetable, so every
      * visitor gets these expected times without asking ZSR again.

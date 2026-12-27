@@ -3,6 +3,8 @@
  * sitemap. Plain HTML that reads the same with and without JavaScript; the live map is one link away.
  */
 
+import { BUSY_STATIONS, delayTone, escapeHtml, hubHtml, stationTraffic, words } from './stationHub.mjs';
+
 export const STATION_SITEMAP_PATH = '/sitemap-stations.xml';
 
 /** A board this fresh is shown as it is; an older one is asked for again. */
@@ -25,14 +27,6 @@ export function isStationPagePath(pathname) {
   return pathname === STATION_SITEMAP_PATH || /^\/stanica(\/|$)/i.test(pathname);
 }
 
-const words = (name) =>
-  String(name)
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-
 export const stationSlug = (name) => words(name).join('-');
 
 /** ZSR's cut-short names written out, as people search for them ("Žiar n.Hronom"). */
@@ -50,13 +44,6 @@ const ABBREVIATIONS = [
 ];
 
 export const fullStationName = (name) => ABBREVIATIONS.reduce((full, [short, long]) => full.replace(short, long), String(name));
-
-const escapeHtml = (value) =>
-  String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 
 /** JSON inside a <script>: no "</script>" can end it early. */
 const jsonForHtml = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
@@ -315,21 +302,6 @@ ${nearby.length ? `<h2>Stanice v okolí</h2>\n${linkList(nearby.map(({ station: 
   });
 }
 
-const byName = (a, b) => a.name.localeCompare(b.name, 'sk');
-
-export function stationListHtml({ index, origin }) {
-  const stations = [...index.bySlug.values()].filter((station) => station.trips > 0).sort(byName);
-  return pageHtml({
-    title: 'Železničné stanice na Slovensku: odchody vlakov | Môj Vlak',
-    description: 'Zoznam železničných staníc a zastávok na Slovensku s odchodmi, príchodmi a meškaním vlakov.',
-    canonical: `${origin}/stanica`,
-    jsonLd: { '@context': 'https://schema.org', '@graph': [breadcrumbs(origin, [])] },
-    body: `<h1>Železničné stanice na Slovensku</h1>
-<p>Vyberte stanicu a pozrite si odchody, príchody a meškanie vlakov.</p>
-<div class="all">${linkList(stations.map((station) => [station]))}</div>`,
-  });
-}
-
 export function stationSitemapXml(index, origin) {
   const paths = ['/stanica', ...[...index.bySlug.values()].filter((station) => station.trips > 0).map(stationPath).sort()];
   const urls = paths.map((path) => `  <url><loc>${origin}${path}</loc></url>`).join('\n');
@@ -341,8 +313,9 @@ export function stationSitemapXml(index, origin) {
  * @param border    () => Promise<{ fetchedAt, points } | null>
  * @param neighbors () => Map from stationNeighbors
  * @param board     (name, arrivals) => Promise<{ rows }> from cp.sk
+ * @param live      () => Promise<{ trains, calls }>: the feed's trains and their stops of the next hour
  */
-export function createStationPages({ stations, border, neighbors, board, origin, notFoundHtml, send, log = () => undefined, now = Date.now }) {
+export function createStationPages({ stations, border, neighbors, board, live = async () => ({ trains: [], calls: [] }), fontUrl = '', origin, notFoundHtml, send, log = () => undefined, now = Date.now }) {
   let index = null;
   let indexKey = '';
   const boards = new Map(); // key -> { at, rows } | { failedAt }
@@ -395,6 +368,31 @@ export function createStationPages({ stations, border, neighbors, board, origin,
     return latest?.at > now() - BOARD_STALE_MS ? latest : null;
   };
 
+  /** The list page with what is going on now; a part that cannot be had is left out. */
+  const hubPage = async (current) => {
+    let feed = { trains: [], calls: [] };
+    try {
+      feed = await live();
+    } catch (error) {
+      log(`Station list live data failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const named = (name) => stationNamed(current, name);
+    const traffic = stationTraffic(feed.calls, named);
+    const busy = await Promise.all(
+      traffic.busy.slice(0, BUSY_STATIONS).map(async (item) => ({ ...item, rows: (await boardFor(item.station.source, false))?.rows ?? [] }))
+    );
+    return hubHtml({
+      stations: [...current.bySlug.values()].filter((station) => station.trips > 0),
+      stationNamed: named,
+      live: { trains: feed.trains, late: traffic.late, busy, clock: bratislavaTime(now(), { hour: '2-digit', minute: '2-digit' }) },
+      origin,
+      fontUrl,
+      jsonLd: { '@context': 'https://schema.org', '@graph': [breadcrumbs(origin, [])] },
+    });
+  };
+  const json = (res, status, body, cache) =>
+    send(res, status, JSON.stringify(body), 'application/json; charset=utf-8', { 'Cache-Control': cache, 'X-Robots-Tag': 'noindex' });
+
   const html = (res, status, body, headers = {}) => send(res, status, body, 'text/html; charset=utf-8', headers);
   const redirect = (res, location) => {
     res.writeHead(301, { Location: location, 'Cache-Control': 'public, max-age=86400' });
@@ -423,6 +421,25 @@ export function createStationPages({ stations, border, neighbors, board, origin,
       send(res, 200, stationSitemapXml(current, origin), 'application/xml; charset=utf-8', { 'Cache-Control': 'public, max-age=3600' });
       return;
     }
+    // what the list page's search and "nearby" ask for
+    if (path === '/stanica/data.json') {
+      const list = [...current.bySlug.values()].filter((station) => station.trips > 0);
+      json(res, 200, { stations: list.map((s) => [s.name, s.slug, s.lat, s.lng, s.trips]) }, 'public, max-age=3600');
+      return;
+    }
+    if (path === '/stanica/next.json') {
+      const asked = current.bySlug.get(reqUrl.searchParams.get('s') ?? '');
+      if (!asked) {
+        json(res, 404, { error: 'unknown station' }, 'no-cache');
+        return;
+      }
+      const row = (await boardFor(asked.source, false))?.rows?.[0];
+      const next = row
+        ? { time: row.time, code: String(row.code).split(' ').slice(0, 2).join(' '), destination: row.destination, delay: row.delayMinutes, tone: delayTone(row.delayMinutes) }
+        : null;
+      json(res, 200, { next }, 'public, max-age=60');
+      return;
+    }
     const clean = path.replace(/\/+$/, '');
     const [, root, name, extra] = clean.split('/');
     if (extra !== undefined) {
@@ -442,7 +459,7 @@ export function createStationPages({ stations, border, neighbors, board, origin,
       return;
     }
     if (!station) {
-      html(res, 200, stationListHtml({ index: current, origin }), { 'Cache-Control': 'public, max-age=3600' });
+      html(res, 200, await hubPage(current), { 'Cache-Control': 'public, max-age=60' });
       return;
     }
     const [departures, arrivals] = await Promise.all([boardFor(station.source, false), boardFor(station.source, true)]);
