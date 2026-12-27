@@ -65,14 +65,24 @@ export function shapesFromOverpass(answer) {
   return { type: 'FeatureCollection', features };
 }
 
-export function createStationShapesStore({ file, log = () => undefined, fetchImpl = fetch, endpoints = ENDPOINTS }) {
+/** Keeps one answer of OpenStreetMap on disk. By default that is the platforms and buildings. */
+export function createStationShapesStore({
+  file,
+  log = () => undefined,
+  fetchImpl = fetch,
+  endpoints = ENDPOINTS,
+  query = SHAPES_QUERY,
+  parse = shapesFromOverpass,
+  minFeatures = 200,
+  label = 'Station shapes',
+}) {
   let saved = null; // { fetchedAt, collection }
   let fetching = null;
   let triedAt = 0;
 
   try {
     const read = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (read?.collection?.features?.length > 200) saved = read;
+    if (read?.collection?.features?.length > minFeatures) saved = read;
   } catch {
     // nothing saved yet
   }
@@ -85,19 +95,19 @@ export function createStationShapesStore({ file, log = () => undefined, fetchImp
           const response = await fetchImpl(endpoint, {
             method: 'POST',
             headers: { 'User-Agent': 'rail-map-proxy/1.0', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `data=${encodeURIComponent(SHAPES_QUERY)}`,
+            body: `data=${encodeURIComponent(query)}`,
             signal: AbortSignal.timeout(190_000),
           });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const collection = shapesFromOverpass(await response.json());
+          const collection = parse(await response.json());
           // a busy server answers with an empty or partial list: never replace good data with it
-          if (collection.features.length <= 200) throw new Error(`only ${collection.features.length} shapes`);
+          if (collection.features.length <= minFeatures) throw new Error(`only ${collection.features.length} shapes`);
           saved = { fetchedAt: Date.now(), collection };
           fs.writeFileSync(file, JSON.stringify(saved));
-          log(`Station shapes: ${collection.features.length}`);
+          log(`${label}: ${collection.features.length}`);
           break;
         } catch (error) {
-          log(`Station shapes from ${new URL(endpoint).host} failed: ${error instanceof Error ? error.message : error}`);
+          log(`${label} from ${new URL(endpoint).host} failed: ${error instanceof Error ? error.message : error}`);
         }
       }
       fetching = null;
@@ -113,6 +123,10 @@ export function createStationShapesStore({ file, log = () => undefined, fetchImp
         void refresh();
       }
       return saved;
+    },
+    /** Resolves when no request to OpenStreetMap is running. */
+    async settled() {
+      await fetching;
     },
   };
 }

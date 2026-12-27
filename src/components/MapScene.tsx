@@ -1257,6 +1257,11 @@ const STATION_SHAPE_COLORS = {
     buildingEdge: '#8d98b2',
     ref: '#4a4340',
     refHalo: 'rgba(255, 255, 255, 0.9)',
+    underpass: '#d0d2da',
+    underpassEdge: '#8d98b2',
+    stairs: '#7f8aa6',
+    lift: '#5d6885',
+    liftArrows: '#ffffff',
   },
   dark: {
     platform: '#4b4745',
@@ -1265,10 +1270,19 @@ const STATION_SHAPE_COLORS = {
     buildingEdge: '#6a769a',
     ref: '#e6dfda',
     refHalo: 'rgba(11, 13, 16, 0.9)',
+    underpass: '#5a5d6b',
+    underpassEdge: '#8c96b4',
+    stairs: '#a9b3cf',
+    lift: '#8f9cc4',
+    liftArrows: '#14161c',
   },
 } as const;
 const STATION_SHAPE_LAYERS = [
+  'station-lift',
   'station-platform-ref',
+  'station-stairs',
+  'station-underpass-edge',
+  'station-underpass-fill',
   'station-building-edge',
   'station-building-fill',
   'station-platform-line',
@@ -1277,6 +1291,60 @@ const STATION_SHAPE_LAYERS = [
   'station-platform-fill',
 ];
 const STATION_SHAPE_MIN_ZOOM = 14.6;
+/** Underpasses come in just before the platform numbers, stairs and lifts together with them. */
+const UNDERPASS_MIN_ZOOM = 15.8;
+const PLATFORM_REF_MIN_ZOOM = 16.3;
+
+/** A width in metres on the ground (at the latitude of Slovakia), as a line width. */
+function groundWidth(meters: number): ExpressionSpecification {
+  const metersPerPixel = (zoom: number) => (78_271.5 / 2 ** zoom) * Math.cos((48.7 * Math.PI) / 180);
+  return [
+    'interpolate',
+    ['exponential', 2],
+    ['zoom'],
+    15,
+    meters / metersPerPixel(15),
+    20,
+    meters / metersPerPixel(20),
+  ];
+}
+
+/** The lift pictogram: an arrow up and an arrow down on a small rounded square. */
+function liftIcon(background: string, arrows: string): ImageData | null {
+  const size = 40;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  context.fillStyle = background;
+  context.beginPath();
+  context.roundRect(2, 2, size - 4, size - 4, 7);
+  context.fill();
+  context.fillStyle = arrows;
+  for (const [tip, base] of [[8, 17.5], [32, 22.5]]) {
+    context.beginPath();
+    context.moveTo(20, tip);
+    context.lineTo(28, base);
+    context.lineTo(12, base);
+    context.fill();
+  }
+  return context.getImageData(0, 0, size, size);
+}
+
+const liftImageId = (theme: MapTheme) => `station-lift-${theme === 'light' ? 'light' : 'dark'}`;
+
+/**
+ * The picture the lift layer uses. Adding it announces a style change, which rebuilds our layers
+ * while the stations are missing: so call this after all of them are in.
+ */
+function addLiftImage(map: MapLibreMap, theme: MapTheme = 'light') {
+  const id = liftImageId(theme);
+  if (map.hasImage(id)) return;
+  const colors = STATION_SHAPE_COLORS[theme === 'light' ? 'light' : 'dark'];
+  const icon = liftIcon(colors.lift, colors.liftArrows);
+  if (icon) map.addImage(id, icon, { pixelRatio: 2 });
+}
 
 function addStationShapeLayers(map: MapLibreMap, theme: MapTheme = 'light') {
   const colors = STATION_SHAPE_COLORS[theme === 'light' ? 'light' : 'dark'];
@@ -1378,11 +1446,62 @@ function addStationShapeLayers(map: MapLibreMap, theme: MapTheme = 'light') {
       'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.4, 18, 0.8],
     },
   });
+  const fadeIn = (from: number, to: number, opacity: number): ExpressionSpecification => [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    from,
+    0,
+    to,
+    opacity,
+  ];
+  map.addLayer({
+    id: 'station-underpass-fill',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: UNDERPASS_MIN_ZOOM,
+    filter: ['in', ['get', 'kind'], ['literal', ['underpass', 'underpass-landing']]],
+    layout: { 'line-join': 'round' },
+    paint: {
+      'line-color': colors.underpass,
+      'line-opacity': fadeIn(UNDERPASS_MIN_ZOOM, 16.6, 0.92),
+      'line-width': groundWidth(4),
+    },
+  });
+  map.addLayer({
+    id: 'station-underpass-edge',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: UNDERPASS_MIN_ZOOM,
+    filter: ['==', ['get', 'kind'], 'underpass'],
+    layout: { 'line-join': 'round' },
+    paint: {
+      'line-color': colors.underpassEdge,
+      'line-opacity': fadeIn(UNDERPASS_MIN_ZOOM, 16.6, 0.9),
+      'line-width': ['interpolate', ['linear'], ['zoom'], 16, 0.5, 18, 1],
+      'line-gap-width': groundWidth(4),
+      'line-dasharray': [4, 2.5],
+    },
+  });
+  map.addLayer({
+    id: 'station-stairs',
+    type: 'line',
+    source: 'station-shapes',
+    minzoom: PLATFORM_REF_MIN_ZOOM,
+    filter: ['==', ['get', 'kind'], 'stairs'],
+    paint: {
+      'line-color': colors.stairs,
+      'line-opacity': fadeIn(PLATFORM_REF_MIN_ZOOM, 16.9, 0.9),
+      'line-width': groundWidth(2.6),
+      // short dashes across a wide line: the steps
+      'line-dasharray': [0.13, 0.17],
+    },
+  });
   map.addLayer({
     id: 'station-platform-ref',
     type: 'symbol',
     source: 'station-shapes',
-    minzoom: 16.3,
+    minzoom: PLATFORM_REF_MIN_ZOOM,
     filter: ['all', ['==', ['get', 'kind'], 'platform'], ['has', 'ref']],
     layout: {
       'text-field': ['get', 'ref'],
@@ -1397,6 +1516,20 @@ function addStationShapeLayers(map: MapLibreMap, theme: MapTheme = 'light') {
       'text-halo-width': 1.4,
       'text-opacity': ['interpolate', ['linear'], ['zoom'], 16.3, 0, 16.9, 1],
     },
+  });
+  // Above the numbers, so that a number makes room for a lift and not the other way round.
+  map.addLayer({
+    id: 'station-lift',
+    type: 'symbol',
+    source: 'station-shapes',
+    minzoom: PLATFORM_REF_MIN_ZOOM,
+    filter: ['==', ['get', 'kind'], 'lift'],
+    layout: {
+      'icon-image': liftImageId(theme),
+      'icon-size': ['interpolate', ['linear'], ['zoom'], PLATFORM_REF_MIN_ZOOM, 0.5, 18, 0.8, 19, 1],
+      'icon-allow-overlap': true,
+    },
+    paint: { 'icon-opacity': fadeIn(PLATFORM_REF_MIN_ZOOM, 16.9, 1) },
   });
 }
 
@@ -2415,6 +2548,7 @@ export const MapScene: React.FC<MapSceneProps> = React.memo(({
         addTransitLayers(map, themeRef.current);
         addStationShapeLayers(map, themeRef.current);
         addRailLayers(map, themeRef.current);
+        addLiftImage(map, themeRef.current);
         coarseRailHold.reset();
         const shapes = loadedStationShapes();
         if (shapes) {
