@@ -7,6 +7,7 @@ import {
   stationNeighbors,
   stationSlug,
 } from '../../proxy/stationPages.mjs';
+import { finalDestination } from '../../proxy/stationHub.mjs';
 
 const border = [
   [47, 16],
@@ -23,7 +24,7 @@ const rows = [
   ['6', 'Wien Hbf', 51, 10, 90],
 ];
 
-function setup({ outline = border as number[][] | null, fail = false } = {}) {
+function setup({ outline = border as number[][] | null, fail = false, live = undefined as undefined | (() => Promise<any>) } = {}) {
   let time = Date.UTC(2026, 11, 26, 10, 0);
   const board = vi.fn(async (_name: string, _arrivals: boolean) => {
     if (fail) throw new Error('down');
@@ -40,6 +41,7 @@ function setup({ outline = border as number[][] | null, fail = false } = {}) {
     border: async () => (outline ? { fetchedAt: 1, points: outline } : null),
     neighbors: () => stationNeighbors([[{ id: '1' }, { id: '2' }]]),
     board,
+    live,
     origin: 'https://mojvlak.sk',
     notFoundHtml: 'not found',
     send: (res: any, status: number, body: string, _type: string, headers: object) => Object.assign(res, { status, body, headers }),
@@ -147,5 +149,51 @@ describe('station pages', () => {
     expect(xml).not.toContain('wien');
     expect((await get('/stanica/gemer')).body).toContain('noindex');
     expect((await get('/stanica')).body).toContain('href="/stanica/zilina"');
+  });
+});
+
+describe('station list page', () => {
+  const trains = [
+    { CisloVlaku: '274', TypVlaku: 'railjet', Meska: 268, InfoZoStanice: 'Žilina', Nazov: 'railjet 274 Budapest-Nyugati -> Praha jih', Popis: '(x) Štúrovo št. hr. -> Kúty št. hr. (y)' },
+    { CisloVlaku: '7546', TypVlaku: 'Os', Meska: 0, Nazov: 'Os 7546', Popis: '(x) Žilina -> Čadca (y)' },
+  ];
+  const calls = ['274', '7546', '99'].map((train) => ({ train, name: 'Žilina', delay: train === '274' ? 268 : 0 }));
+
+  it('takes the final destination, not the border', () => {
+    expect(finalDestination(trains[0])).toBe('Praha');
+    expect(finalDestination(trains[1])).toBe('Čadca');
+    expect(finalDestination({ Nazov: 'EC 1', Popis: '(x) Košice -> Čadca št. hr. (y)' })).toBe('Čadca');
+  });
+
+  it('shows late trains, late and busy stations and every station', async () => {
+    const { get } = setup({ live: async () => ({ trains, calls }) });
+    const page = (await get('/stanica')).body;
+    expect(page).toContain('1 z 2 vlakov mešká 3 min a viac');
+    expect(page).toContain('→ Praha<small>');
+    expect(page).toContain('+268 min');
+    expect(page).toContain('1 z 3 vlakov mešká 3 min a viac');
+    expect(page).toContain('3 vlaky za hodinu');
+    expect(page).toContain('href="/stanica/ziar-nad-hronom"');
+    expect(page).toContain('<link rel="canonical" href="https://mojvlak.sk/stanica" />');
+    expect(page).not.toContain('href="/stanica/gemer"');
+  });
+
+  it('still lists the stations when there is no live data', async () => {
+    const { get } = setup({
+      live: async () => {
+        throw new Error('down');
+      },
+    });
+    const page = await get('/stanica');
+    expect(page.status).toBe(200);
+    expect(page.body).not.toContain('Práve teraz');
+    expect(page.body).toContain('href="/stanica/zilina"');
+  });
+
+  it('answers the search and nearby requests', async () => {
+    const { get } = setup();
+    expect(JSON.parse((await get('/stanica/data.json')).body).stations[0].slice(0, 2)).toEqual(['Žilina', 'zilina']);
+    expect(JSON.parse((await get('/stanica/next.json?s=zilina')).body).next).toMatchObject({ time: '11:05', tone: 'd1' });
+    expect((await get('/stanica/next.json?s=nikde')).status).toBe(404);
   });
 });

@@ -1119,7 +1119,32 @@ function currentStationsBody() {
 let neighborIndex = null;
 let stationRows = null; // { version, rows }
 
+/** What the station list shows as happening now: ZSR's trains and their stops of the next hour. */
+async function stationListLive() {
+  const refresh = refreshGtall({ ping: false }).then(({ state }) => state.data, () => undefined);
+  let timer;
+  // a slow ZSR answer must not hold the page: the last kept list is shown instead
+  const data =
+    (await Promise.race([refresh, new Promise((resolve) => (timer = setTimeout(resolve, 4000)))])) ??
+    readJson(config.cacheFile, {}).data;
+  clearTimeout(timer);
+  const now = Date.now();
+  return { trains: Array.isArray(data) ? data : [], calls: journeyStore.calls(now - 60_000, now + 3_600_000, now) };
+}
+
+/** The map's font, so the station list looks like it. Its file name changes with each build. */
+function mapFontUrl() {
+  try {
+    const name = fs.readdirSync(path.join(staticRoot, 'assets')).find((file) => /^Geist.*\.woff2$/.test(file));
+    return staticRoot && name ? `/assets/${name}` : '';
+  } catch {
+    return '';
+  }
+}
+
 const stationPages = createStationPages({
+  live: stationListLive,
+  fontUrl: mapFontUrl(),
   stations: () => {
     const { version, body } = currentStationsBody();
     if (stationRows?.version !== version) {
