@@ -20,6 +20,7 @@ proxy/journeys.json
 proxy/stations.json
 proxy/border.json
 proxy/station-shapes.json
+proxy/station-passages.json
 proxy/detail-legs.json
 proxy/leg-checks.json
 proxy/leg-checks.json.tmp
