@@ -1,6 +1,6 @@
 /**
  * Which addresses the site actually has. Anything else is a 404, not a copy of the homepage.
- * /praha, /brno and /svajciarsko are separate maps (Prague PID, Brno and South Moravia, Switzerland) with their own HTML files.
+ * /praha, /brno and /switzerland are separate maps (Prague PID, Brno and South Moravia, Switzerland) with their own HTML files.
  * The old addresses of the first two, /pid and /jmk, move there for good (the query string is kept by the caller).
  */
 
@@ -50,7 +50,7 @@ export function classifyPath(pathname) {
     if (name === former || (name === page && path !== page)) return { kind: 'redirect', to: page };
   }
 
-  if (path !== '/svajciarsko' && /^\/svajciarsko(\.html)?\/*$/i.test(path)) return { kind: 'redirect', to: '/svajciarsko' };
+  if (path !== '/switzerland' && /^\/switzerland(\.html)?\/*$/i.test(path)) return { kind: 'redirect', to: '/switzerland' };
 
   const isProxy = path === '/proxy' || path.startsWith('/proxy/');
   const isApi = path === '/api' || path.startsWith('/api/');
@@ -62,7 +62,7 @@ export function classifyPath(pathname) {
   if (path === '/') return { kind: 'spa', file: 'index.html' };
   if (path === '/praha') return { kind: 'spa', file: 'praha.html' };
   if (path === '/brno') return { kind: 'spa', file: 'brno.html' };
-  if (path === '/svajciarsko') return { kind: 'spa', file: 'svajciarsko.html' };
+  if (path === '/switzerland') return { kind: 'spa', file: 'switzerland.html' };
   return { kind: 'file', file: path.replace(/^[/\\]+/, '') };
 }
 

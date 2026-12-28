@@ -164,8 +164,8 @@ const AboutArticleCs = () => (
     <h3>Licence</h3>
     <p>
       Zdroják MIT (repozitář). Geist SIL OFL. Podklad © OSM přes OpenFreeMap, terén © Mapzen / AWS. Logo
-      pražského metra: Wikimedia Commons (volné dílo). Švýcarský jízdní řád: opentransportdata.swiss; vlaky tam
-      jedou podle řádu, ne živě. Vlaková a jízdní data zůstávají u ŽSR, cp.sk, idos.cz,
+      pražského metra: Wikimedia Commons (volné dílo). Švýcarský jízdní řád: opentransportdata.swiss; polohy
+      vlaků tam počítáme z řádu a hlášených zpoždění. Vlaková a jízdní data zůstávají u ŽSR, cp.sk, idos.cz,
       PID a dalších provozovatelů.
     </p>
   </article>
@@ -206,8 +206,8 @@ function AboutApiEn() {
       <h3>License</h3>
       <p>
         Site source is MIT (see repository). Geist is SIL OFL. Basemap © OpenStreetMap via
-        OpenFreeMap; terrain © Mapzen / AWS. Swiss timetable: opentransportdata.swiss; trains there
-        are placed by the timetable, not live. Train and timetable data remain with ŽSR, cp.sk, and
+        OpenFreeMap; terrain © Mapzen / AWS. Swiss timetable: opentransportdata.swiss; positions
+        there are computed from it and from reported delays. Train and timetable data remain with ŽSR, cp.sk, and
         other operators.
       </p>
     </>
@@ -246,7 +246,7 @@ function AboutApiSk() {
       <h3>Licencia</h3>
       <p>
         Zdroják MIT (repozitár). Geist SIL OFL. Podklad © OSM cez OpenFreeMap, terén © Mapzen / AWS.
-        Švajčiarsky cestovný poriadok: opentransportdata.swiss; vlaky tam idú podľa poriadku, nie naživo.
+        Švajčiarsky cestovný poriadok: opentransportdata.swiss; polohy vlakov tam počítame z poriadku a hlásených meškaní.
         Vlakové a cestovné údaje zostávajú u ŽSR, cp.sk a ďalších prevádzkovateľov.
       </p>
     </>

@@ -26,7 +26,7 @@ import { unpackRails } from '../packRails.mjs';
 
 export const SWISS_TZ = 'Europe/Zurich';
 /** Bumped when this build changes its output, so older copies are rebuilt. */
-export const SWISS_DATA_VERSION = 'ch-1';
+export const SWISS_DATA_VERSION = 'ch-2';
 /** How many days the copy on disk covers, yesterday included. */
 const WINDOW_DAYS = 15;
 /** Where ch-rails.bin has rails: trains are followed inside it and cut at its edge (Paris, Hamburg, Rome). */
@@ -182,10 +182,10 @@ export async function cutTimetable(zip, out, nowMs, log) {
   const trips = new Map();
   await eachZipRow(zip, 'trips.txt', (c, at) => {
     if (!trainRoutes.has(c[at.route_id]) || !runs.get(c[at.service_id])) return;
-    trips.set(c[at.trip_id], { route: c[at.route_id], service: c[at.service_id], head: c[at.trip_headsign] });
+    trips.set(c[at.trip_id], { route: c[at.route_id], service: c[at.service_id], head: c[at.trip_headsign], original: c[at.original_trip_id] ?? '' });
   });
 
-  const tripsOut = writer(file('trips.txt'), 'route_id,service_id,trip_id,trip_headsign,shape_id');
+  const tripsOut = writer(file('trips.txt'), 'route_id,service_id,trip_id,trip_headsign,shape_id,original_trip_id');
   const timesOut = writer(file('stop_times.txt'), 'trip_id,arrival_time,departure_time,stop_id,stop_sequence');
   const patterns = new Map(); // "stop,stop,..." -> shape id
   const usedStops = new Set();
@@ -200,7 +200,7 @@ export async function cutTimetable(zip, out, nowMs, log) {
     const key = part.map((row) => row[0]).join(',');
     if (!patterns.has(key)) patterns.set(key, `ch${patterns.size}`);
     // cut at the edge of the map: where it really goes is only in its headsign
-    tripsOut.row(trip.route, trip.service, id, trip.head, patterns.get(key));
+    tripsOut.row(trip.route, trip.service, id, trip.head, patterns.get(key), trip.original);
     for (const [stopId, arr, dep, seq] of part) {
       usedStops.add(stopId);
       timesOut.row(id, arr, dep, stopId, seq);
@@ -238,7 +238,10 @@ export async function cutTimetable(zip, out, nowMs, log) {
   usedServices.forEach((id) => days.forEach((day, i) => runs.get(id) & (1 << i) && datesOut.row(id, day, 1)));
   datesOut.end();
   log(`Switzerland: ${kept} trains, ${times} stop times, ${usedStops.size} stations, ${patterns.size} stop patterns, ${days[0]}-${days[days.length - 1]}`);
-  return { patterns, stops, days };
+  // which edition this is: live reports name the one they belong to
+  let edition = '';
+  await eachZipRow(zip, 'feed_info.txt', (c, at) => (edition = c[at.feed_version] ?? ''));
+  return { patterns, stops, days, edition };
 }
 
 /** Draws the line of every stop pattern along the rails into shapes.txt. */
@@ -286,13 +289,13 @@ export async function buildSwissRegion(dataDir, log = () => undefined, nowMs = D
     }
     fs.rmSync(out, { recursive: true, force: true });
     fs.mkdirSync(out, { recursive: true });
-    const { patterns, stops, days } = await cutTimetable(zip, out, nowMs, log);
+    const { patterns, stops, days, edition } = await cutTimetable(zip, out, nowMs, log);
     traceShapes(patterns, stops, out, log);
     // the same for every visit, and slow to make: done here once
     const region = createGtfsRegion({ dir: out, tz: SWISS_TZ });
     fs.writeFileSync(path.join(out, 'network.bin'), region.networkPack());
     fs.writeFileSync(path.join(out, 'stations.json'), JSON.stringify({ stations: region.stations() }));
-    fs.writeFileSync(path.join(out, 'region.json'), JSON.stringify({ version: SWISS_DATA_VERSION, days, builtAt: Date.now() }));
+    fs.writeFileSync(path.join(out, 'region.json'), JSON.stringify({ version: SWISS_DATA_VERSION, edition, days, builtAt: Date.now() }));
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.renameSync(out, dataDir);
     log('Switzerland: timetable updated');

@@ -3,7 +3,7 @@
  * og-image-praha.png and og-image-brno.png in Czech): the look of the train panel, with the logo and
  * a vertical timeline that has the current station on it, over a faint rail map of the region.
  *
- *   node scripts/buildOgImage.mjs [sk praha brno svajciarsko]
+ *   node scripts/buildOgImage.mjs [sk praha brno switzerland]
  *
  * Needs Chrome, Chromium or Edge (it renders an HTML page headless and keeps the screenshot);
  * set CHROME_PATH if it is not in the usual place.
@@ -92,11 +92,11 @@ const CARDS = {
       ['Letovice', '17:55', '17:58', 'ahead'],
     ],
   },
-  svajciarsko: {
-    out: 'og-image-svajciarsko.png',
+  switzerland: {
+    out: 'og-image-switzerland.png',
     region: 'ch',
     claim: 'Vlaky vo<br>Švajčiarsku',
-    text: 'Kde má podľa cestovného poriadku práve byť každý vlak a ktoré zastávky ho čakajú.',
+    text: 'Kde je práve každý vlak, aké má meškanie a ktoré zastávky ho čakajú.',
     train: 'IC 1',
     from: 'Zürich',
     to: 'Genève',

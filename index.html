@@ -29,8 +29,8 @@
       // Ask for the first data now, while the app downloads: src/data/earlyFetch.ts hands the
       // answers over. The addresses must be written exactly as the app asks for them.
       (function (root) {
-        var page = (/^\/(praha|brno|svajciarsko|pid|jmk)(\/|$)/i.exec(location.pathname) || [])[1];
-        var region = page && { praha: 'pid', brno: 'jmk', svajciarsko: 'ch', pid: 'pid', jmk: 'jmk' }[page.toLowerCase()];
+        var page = (/^\/(praha|brno|switzerland|pid|jmk)(\/|$)/i.exec(location.pathname) || [])[1];
+        var region = page && { praha: 'pid', brno: 'jmk', switzerland: 'ch', pid: 'pid', jmk: 'jmk' }[page.toLowerCase()];
         var query = region ? '&regions=' + region + '&only=1' : '';
         var early = (window.__early = {});
         var ask = function (url, options) {

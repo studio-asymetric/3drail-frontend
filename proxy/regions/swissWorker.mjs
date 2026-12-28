@@ -12,6 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { createGtfsRegion } from './gtfsRegion.mjs';
 import { daysFrom, SWISS_TZ } from './buildSwiss.mjs';
+import { createSwissLive } from './swissLive.mjs';
 import { splitJourneysBody } from '../journeySplit.mjs';
 
 /** How long an answer is reused: trains move by the browser's own clock, so this needs no hurry. */
@@ -33,7 +34,13 @@ function runKey(trip, ymd) {
 }
 
 // yesterday (trains still on their way), today, and tomorrow (the day may turn while this runs)
-const region = createGtfsRegion({ dir: dataDir, tz: SWISS_TZ, onlyDays: daysFrom(Date.now(), 3), runKey, headsigns: true });
+const region = createGtfsRegion({ dir: dataDir, tz: SWISS_TZ, onlyDays: daysFrom(Date.now(), 3), runKey, headsigns: true, keepLate: true });
+const live = createSwissLive({
+  region,
+  feedVersion: JSON.parse(fs.readFileSync(path.join(dataDir, 'region.json'), 'utf8')).edition,
+  log: (message) => process.send?.({ log: message }),
+  onVersion: (edition) => process.send?.({ edition }),
+});
 
 /** A body with its tag and its compressed forms, each made once. */
 function answer(body, type = 'application/json; charset=utf-8', etag = `"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"`) {
@@ -69,6 +76,7 @@ function every(ms, make) {
 
 const trains = every(TRAINS_MS, () => {
   const now = Date.now();
+  live.apply(now);
   return answer(
     JSON.stringify({ source: 'proxy', lastFetch: Math.floor(now / 1000), idleSeconds: 0, status: 'fresh', error: null, data: region.trains(now) })
   );
@@ -153,6 +161,7 @@ const server = http.createServer((req, res) => {
 // the first visitor's answers are ready before the door opens
 trains();
 journeys();
+live.start();
 server.listen(socketPath, () => process.send?.({ ready: true, day: daysFrom(Date.now(), 2)[1] }));
 setInterval(() => process.send?.({ rssMb: Math.round(process.memoryUsage.rss() / 1048576) }), 5_000).unref();
 process.on('disconnect', () => process.exit(0)); // the server is gone

@@ -41,7 +41,7 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
   // Switzerland: trains only, placed by the timetable (no live positions are published).
   ch: {
     id: 'ch',
-    path: '/svajciarsko',
+    path: '/switzerland',
     bounds: { minLat: 45.8, maxLat: 47.85, minLng: 5.9, maxLng: 10.55 },
   },
 };
@@ -49,7 +49,7 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
 export function regionFromPath(pathname: string): RegionId {
   // /pid and /jmk are the old addresses: the server redirects them, this covers one that does not yet
   if (/^\/(praha|pid)(\/|$)/i.test(pathname)) return 'pid';
-  if (/^\/svajciarsko(\/|$)/i.test(pathname)) return 'ch';
+  if (/^\/switzerland(\/|$)/i.test(pathname)) return 'ch';
   return /^\/(brno|jmk)(\/|$)/i.test(pathname) ? 'jmk' : 'sk';
 }
 

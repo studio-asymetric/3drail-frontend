@@ -6,6 +6,7 @@
  *
  *   CH_DATA_DIR     where the cut-down timetable lives (default region-data/ch)
  *   CH_MAX_RSS_MB   the worker is stopped above this much memory (default 500)
+ *   CH_RT_KEY       key of opentransportdata.swiss for delays (none: trains go by the timetable)
  *   CH_FEED_URL     another address of the timetable; CH_FEED_FILE: a zip already on disk
  */
 import fs from 'node:fs';
@@ -21,6 +22,8 @@ const IDLE_STOP_MS = 5 * 60_000;
 const REFRESH_AGE_MS = 5 * 24 * 3_600_000;
 /** After a failure nothing is tried again for this long, however many visitors ask. */
 const BUILD_RETRY_MS = 30 * 60_000;
+/** The live reports moved on to a newer edition of the timetable: ours is made again, but not more often than this. */
+const EDITION_RETRY_MS = 3 * 3_600_000;
 const WORKER_RETRY_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -53,6 +56,7 @@ export function createSwissMap(
   let starting = null;
   let builder = null;
   let builderFailedAt = -Infinity;
+  let renewedAt = -Infinity;
   let workerFailedAt = -Infinity;
   let lastAsked = 0;
   let timer = null;
@@ -120,6 +124,7 @@ export function createSwissMap(
         old?.child.kill();
         log(`Switzerland: ready in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
       }
+      if (message?.edition && one === worker) renew(message.edition);
       if (message?.rssMb > maxRssMb) {
         log(`Switzerland: stopped at ${message.rssMb} MB (limit ${maxRssMb})`);
         child.kill('SIGKILL');
@@ -127,6 +132,13 @@ export function createSwissMap(
     });
     child.on('error', () => gone(-1));
     child.on('exit', gone);
+  }
+
+  /** Live reports belong to `edition` (YYYYMMDD) of the timetable. */
+  function renew(edition) {
+    if (edition <= (info()?.edition ?? '') || Date.now() - renewedAt < EDITION_RETRY_MS) return;
+    renewedAt = Date.now();
+    build();
   }
 
   function stop() {

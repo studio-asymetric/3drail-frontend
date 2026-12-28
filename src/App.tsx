@@ -917,7 +917,7 @@ const App: React.FC = () => {
       return t.delayMinutes(focusedTrain.delayMinutes);
     }
     if (focusedTrain.delayMinutes === 0) {
-      return REGION_ID === 'ch' ? t.byTimetable : t.onTime;
+      return REGION_ID === 'ch' && focusedTrain.delaySeconds == null ? t.byTimetable : t.onTime;
     }
     return focusedTrain.delayText || '';
   }, [focusedTrain, t]);
@@ -2638,7 +2638,7 @@ const App: React.FC = () => {
                     delayMinutes > 0
                       ? t.delayMinutesShort(delayMinutes)
                       : live
-                        ? REGION_ID === 'ch' ? t.byTimetable : t.onTime
+                        ? REGION_ID === 'ch' && live.delaySeconds == null ? t.byTimetable : t.onTime
                         : '';
                   return (
                     <li key={`${row.datetime ?? row.time}-${row.code}-${index}`}>

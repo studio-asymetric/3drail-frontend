@@ -19,6 +19,8 @@ import { readShapes, readStopTimes, splitCsv } from './compactTimetable.mjs';
 const LAT_METERS = 110_574;
 const LNG_METERS_AT_EQUATOR = 111_320;
 const EDGE_MS = 5 * 60_000;
+/** How long after its last arrival a late train is still looked for. */
+const LATEST_MS = 3 * 3_600_000;
 
 function readCsv(file, onRow) {
   const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
@@ -119,15 +121,17 @@ const MODE_CODE = { tram: 't', metro: 'm', bus: 'b', ferry: 'f', funicular: 'n',
 /**
  * `onlyDays`: read just the trips that run on these days (YYYYMMDD); `runKey(trip, ymd)`: another way
  * to name a run; `headsigns`: a train's destination is its headsign, not the last stop we have (the
- * lines of the region end at its edge, the trains do not).
+ * lines of the region end at its edge, the trains do not); `keepLate`: a train reported late stays
+ * until it has really arrived.
  */
-export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefined, onlyDays = null, runKey = null, headsigns = false }) {
+export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefined, onlyDays = null, runKey = null, headsigns = false, keepLate = false }) {
   const stops = new Map(); // stop_id -> { name, lat, lng }
   const routes = new Map(); // route_id -> { short, long, color }
   const services = new Map(); // service_id -> { days[7 mon..sun], start, end }
   const added = new Map(); // service_id -> Set(ymd)
   const removed = new Map();
   const trips = new Map(); // trip_id -> { id, routeId, serviceId, head, shapeId }
+  const byOriginal = new Map(); // the operator's own id of a trip, where the timetable has it -> [trip_id]
 
   readCsv(path.join(dir, 'stops.txt'), (r) =>
     stops.set(r.stop_id, { name: r.stop_name, lat: Number(r.stop_lat), lng: Number(r.stop_lon) })
@@ -162,6 +166,11 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
       head: r.trip_headsign,
       shapeId: r.shape_id,
     });
+    if (r.original_trip_id) {
+      const same = byOriginal.get(r.original_trip_id);
+      if (same) same.push(r.trip_id);
+      else byOriginal.set(r.original_trip_id, [r.trip_id]);
+    }
   });
   const stopTimes = readStopTimes(path.join(dir, 'stop_times.txt'), trips);
   /** The stops of a trip, in order: [{ seq, stopId, arr, dep }]. */
@@ -244,8 +253,11 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         if (stopTimes.count(trip.id) < 2 || !serviceRuns(trip.serviceId, ymd, weekday)) return;
         const [first, last] = stopTimes.span(trip.id);
         if (first == null || last == null) return;
-        if (nowMs < midnight + first * 1000 - EDGE_MS || nowMs > midnight + last * 1000 + EDGE_MS) return;
-        list.push({ trip, stops: stopsOf(trip), key: keyOf(trip, ymd), midnight, ymd });
+        const over = nowMs - (midnight + last * 1000 + EDGE_MS);
+        if (nowMs < midnight + first * 1000 - EDGE_MS || (over > 0 && !(keepLate && over < LATEST_MS))) return;
+        const key = keyOf(trip, ymd);
+        if (cancelled.has(key) || (over > 0 && over > (live.get(key)?.delaySec ?? 0) * 1000)) return;
+        list.push({ trip, stops: stopsOf(trip), key, midnight, ymd });
       });
     }
     activeCache = { at: nowMs, list };
@@ -309,7 +321,8 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     return { lat, lng, heading: (heading + 360) % 360, lastIdx, t, along };
   }
 
-  let live = new Map(); // key -> { delaySec, lat, lng }
+  let live = new Map(); // key -> { delaySec, lat, lng, delayOf(seq, arriving) }
+  let cancelled = new Set(); // keys of runs that do not run after all
 
   // Buses, trams, metro and the like: only what the live feed says about them.
   let others = new Map(); // key -> { v: live record, row: gtall row }
@@ -485,6 +498,17 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     setLive(next) {
       live = next;
     },
+    setCancelled(keys) {
+      cancelled = keys;
+      activeCache = { at: 0, list: [] };
+    },
+    hasTrip: (tripId, original = '') => trips.has(tripId) || byOriginal.has(original),
+    /** The run a live report is about, by the trip's id or else the operator's own; null when it is not ours. */
+    runOf({ tripId = '', original = '', ymd }) {
+      const ids = trips.has(tripId) ? [tripId] : byOriginal.get(original) ?? [];
+      const trip = ids.map((id) => trips.get(id)).find((one) => serviceRuns(one.serviceId, ymd, weekdayOf(ymd)));
+      return trip ? { key: keyOf(trip, ymd), stops: stopsOf(trip), midnight: localMidnight(ymd, tz) } : null;
+    },
     /** Live buses, trams, metro...: array of records from the live feed (replaces the previous list). */
     setOthers(list) {
       others = new Map(list.map(otherRow).map(([key, row], i) => [key, { v: list[i], row }]));
@@ -595,8 +619,8 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         const state = !sim ? 'ahead' : i < sim.lastIdx ? 'passed' : i === sim.lastIdx ? 'current' : 'ahead';
         return {
           name: stops.get(s.stopId)?.name ?? s.stopId,
-          arrival: clock(arr + delay),
-          departure: clock(dep + delay),
+          arrival: clock(arr + (lv?.delayOf?.(s.seq, true) ?? delay)),
+          departure: clock(dep + (lv?.delayOf?.(s.seq, false) ?? delay)),
           scheduledArrival: clock(arr),
           scheduledDeparture: clock(dep),
           state,
@@ -620,21 +644,25 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         const weekday = weekdayOf(ymd);
         trips.forEach((trip) => {
           const [start, end] = stopTimes.span(trip.id);
-          if (midnight + end * 1000 < nowMs || midnight + start * 1000 > nowMs + hours * 3_600_000) return;
+          if (midnight + end * 1000 < nowMs - (keepLate ? LATEST_MS : 0) || midnight + start * 1000 > nowMs + hours * 3_600_000) return;
           if (!serviceRuns(trip.serviceId, ymd, weekday)) return;
+          const key = keyOf(trip, ymd);
+          if (cancelled.has(key)) return;
+          const lv = live.get(key);
           const list = stopsOf(trip);
           list.forEach((stop, i) => {
             if (!here.has(stop.stopId) || i === (arrivals ? 0 : list.length - 1)) return;
             const at = midnight + (arrivals ? stop.arr ?? stop.dep : stop.dep ?? stop.arr) * 1000;
-            if (at < nowMs - 30_000 || at > nowMs + hours * 3_600_000) return;
-            found.push({ at, sec: (at - midnight) / 1000, trip, ymd, list });
+            const delay = lv ? lv.delayOf?.(stop.seq, arrivals) ?? lv.delaySec : 0;
+            if (at + delay * 1000 < nowMs - 30_000 || at > nowMs + hours * 3_600_000) return;
+            found.push({ at, sec: (at - midnight) / 1000, trip, key, list, delay });
           });
         });
       }
       return found
         .sort((a, b) => a.at - b.at)
         .slice(0, limit)
-        .map(({ at, sec, trip, ymd, list }) => {
+        .map(({ at, sec, trip, key, list, delay }) => {
           const route = routes.get(trip.routeId);
           const end = stops.get(list[arrivals ? 0 : list.length - 1].stopId)?.name ?? '';
           return {
@@ -642,12 +670,12 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
             datetime: new Date(at).toISOString(),
             code: route?.short ?? '',
             trainId: '',
-            trainNumber: keyOf(trip, ymd),
+            trainNumber: key,
             destination: arrivals ? end : (headsigns && trip.head) || end,
             via: '',
             operator: route?.long ?? '',
             delayText: '',
-            delayMinutes: 0,
+            delayMinutes: Math.round(delay / 60),
           };
         });
     },

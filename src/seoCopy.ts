@@ -15,8 +15,8 @@ export type SeoBlock = { h2: string } | { p: string } | { ul: string[] };
 
 export interface SeoPage {
   id: 'sk' | 'pid' | 'jmk' | 'ch';
-  path: '/' | '/praha' | '/brno' | '/svajciarsko';
-  file: 'index.html' | 'praha.html' | 'brno.html' | 'svajciarsko.html';
+  path: '/' | '/praha' | '/brno' | '/switzerland';
+  file: 'index.html' | 'praha.html' | 'brno.html' | 'switzerland.html';
   lang: 'sk' | 'cs';
   ogImage: string;
   title: string;
@@ -208,14 +208,14 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
   },
   ch: {
     id: 'ch',
-    path: '/svajciarsko',
-    file: 'svajciarsko.html',
+    path: '/switzerland',
+    file: 'switzerland.html',
     lang: 'sk',
-    ogImage: 'og-image-svajciarsko.png',
-    title: 'Vlaky vo Švajčiarsku na mape podľa poriadku | Môj Vlak',
+    ogImage: 'og-image-switzerland.png',
+    title: 'Vlaky vo Švajčiarsku na mape, meškania | Môj Vlak',
     description:
-      'Mapa vlakov vo Švajčiarsku: kde má podľa cestovného poriadku práve byť každý vlak, jeho zastávky a odchody zo staníc. Zadarmo, bez registrácie.',
-    ogAlt: 'Mapa vlakov vo Švajčiarsku podľa cestovného poriadku',
+      'Mapa vlakov vo Švajčiarsku: kde je podľa poriadku a hlásených meškaní každý vlak, jeho zastávky a odchody zo staníc. Zadarmo, bez registrácie.',
+    ogAlt: 'Mapa vlakov vo Švajčiarsku',
     h1: 'Vlaky vo Švajčiarsku na mape',
     blocks: [
       {
@@ -227,21 +227,21 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
       },
       { h2: 'Odkiaľ je poloha' },
       {
-        p: 'Švajčiarsko nezverejňuje živé polohy vlakov. Vlaky sú preto na mape tam, kde majú práve byť podľa oficiálneho cestovného poriadku z opentransportdata.swiss. Meškania mapa nepozná: vlak, ktorý mešká, je v skutočnosti ďalej vzadu.',
+        p: 'Švajčiarsko nezverejňuje živé polohy vlakov. Mapa ich počíta z oficiálneho cestovného poriadku a z meškaní, ktoré hlásia dopravcovia cez opentransportdata.swiss. Vlak bez hlásenia ide podľa poriadku a panel to pri ňom napíše.',
       },
       {
         ul: [
           'Všetky vlaky na švajčiarskej sieti.',
-          'Zastávky a časy podľa cestovného poriadku.',
+          'Meškania, ak ich dopravca hlási.',
           'Odchody a príchody zo staníc.',
-          'Bez meškaní a bez živej polohy.',
+          'Poloha je vypočítaná, nie z GPS.',
         ],
       },
     ],
     faqs: [
       {
         q: 'Je poloha vlakov živá?',
-        a: 'Nie. Je vypočítaná z cestovného poriadku, lebo Švajčiarsko živé polohy vlakov nezverejňuje. Na cestu si čas overte u dopravcu.',
+        a: 'Nie. Je vypočítaná z cestovného poriadku a hlásených meškaní, lebo Švajčiarsko živé polohy vlakov nezverejňuje. Na cestu si čas overte u dopravcu.',
       },
       {
         q: 'Prečo sa mapa niekedy načítava dlhšie?',
@@ -249,7 +249,7 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
       },
       {
         q: 'Odkiaľ sú dáta?',
-        a: 'Cestovný poriadok je z opentransportdata.swiss, koľaje z OpenStreetMap. Môj Vlak ich len zobrazuje a dopravu neprevádzkuje.',
+        a: 'Cestovný poriadok a meškania sú z opentransportdata.swiss, koľaje z OpenStreetMap. Môj Vlak ich len zobrazuje a dopravu neprevádzkuje.',
       },
       {
         q: 'Kde končia medzinárodné vlaky?',
@@ -257,7 +257,7 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
       },
     ],
     english:
-      'This page is a map of the trains in Switzerland, placed by the official timetable. Switzerland publishes no live train positions, so delays are not shown. Free, no account.',
+      'This page is a map of the trains in Switzerland, placed by the official timetable and the delays that operators report. Switzerland publishes no live train positions. Free, no account.',
   },
 };
 
@@ -265,7 +265,7 @@ export function pageForPath(urlPath: string): SeoPage {
   const path = (urlPath.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
   if (path === '/praha' || path === '/pid') return SEO_PAGES.pid;
   if (path === '/brno' || path === '/jmk') return SEO_PAGES.jmk;
-  if (path === '/svajciarsko') return SEO_PAGES.ch;
+  if (path === '/switzerland') return SEO_PAGES.ch;
   return SEO_PAGES.sk;
 }
 

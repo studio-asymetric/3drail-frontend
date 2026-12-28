@@ -10,15 +10,20 @@ import { daysFrom, feedUrls, insideRun, isTrainType, stationOf, SWISS_DATA_VERSI
 // @ts-expect-error plain JS module
 import { createSwissMap, isSwissKey, isSwissRequest, pendingAnswer } from '../../proxy/regions/swiss.mjs';
 // @ts-expect-error plain JS module
+import { decodeTripUpdates, delayAt, createSwissLive } from '../../proxy/regions/swissLive.mjs';
+// @ts-expect-error plain JS module
 import { createGtfsRegion } from '../../proxy/regions/gtfsRegion.mjs';
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'swiss-test-'));
 afterAll(() => fs.rmSync(temp, { recursive: true, force: true }));
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+declare const Buffer: any;
+
 describe('the Swiss page', () => {
-  it('opens at /svajciarsko and has trains only', () => {
-    expect(regionFromPath('/svajciarsko')).toBe('ch');
-    expect(regionFromPath('/svajciarsko/')).toBe('ch');
+  it('opens at /switzerland and has trains only', () => {
+    expect(regionFromPath('/switzerland')).toBe('ch');
+    expect(regionFromPath('/switzerland/')).toBe('ch');
     expect(regionModes('ch')).toEqual(['rail']);
   });
 
@@ -111,9 +116,9 @@ describe('the Swiss map’s own process', () => {
     return res;
   };
   const running = (script: string) => children.filter((child) => child.script === script && !child.kill.mock.calls.length);
-  const haveData = (days: string[], builtAt = NOW) => {
+  const haveData = (days: string[], builtAt = NOW, edition = '') => {
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(path.join(dataDir, 'region.json'), JSON.stringify({ version: SWISS_DATA_VERSION, days, builtAt }));
+    fs.writeFileSync(path.join(dataDir, 'region.json'), JSON.stringify({ version: SWISS_DATA_VERSION, days, builtAt, edition }));
   };
 
   beforeEach(() => {
@@ -203,8 +208,118 @@ describe('the Swiss map’s own process', () => {
     expect(map.state().worker).toBe(101);
   });
 
+  it('makes the timetable again when the live reports belong to a newer edition', () => {
+    haveData(daysFrom(NOW, 15), NOW, '20260608');
+    ask();
+    children[0].emit('message', { ready: true, day: '20260610' });
+    children[0].emit('message', { edition: '20260604' });
+    children[0].emit('message', { edition: '20260608' });
+    expect(children).toHaveLength(1);
+    children[0].emit('message', { edition: '20260611' });
+    children[0].emit('message', { edition: '20260611' });
+    expect(children.map((child) => child.script)).toEqual(['swissWorker.mjs', 'buildSwiss.mjs']);
+  });
+
   it('tells the page to ask again while it starts', () => {
     expect(pendingAnswer('journeys').etag).toBe('"building"');
     expect(pendingAnswer('osm')).toMatchObject({ status: 202, body: { status: 'building' } });
+  });
+});
+
+describe('delays of Swiss trains', () => {
+  // the few protocol buffer pieces the feed is made of
+  const varint = (n: number): number[] => {
+    let rest = BigInt.asUintN(64, BigInt(n));
+    const out: number[] = [];
+    while (rest > 127n) {
+      out.push(Number(rest & 127n) | 128);
+      rest >>= 7n;
+    }
+    return [...out, Number(rest)];
+  };
+  const num = (field: number, n: number) => [...varint(field * 8), ...varint(n)];
+  const part = (field: number, body: number[]) => [...varint(field * 8 + 2), ...varint(body.length), ...body];
+  const text = (field: number, value: string) => part(field, [...new TextEncoder().encode(value)]);
+  const stop = (seq: number, arr: number | null, dep: number | null) =>
+    part(2, [...num(1, seq), ...(arr == null ? [] : part(2, num(1, arr))), ...(dep == null ? [] : part(3, num(1, dep)))]);
+  const trip = (id: string, original: string, stops: number[][], relation = 0) =>
+    part(2, [...text(1, `${id}|x`), ...part(3, [...part(1, [...text(1, id), ...text(2, '09:00:00'), ...text(3, '20260610'), ...num(4, relation), ...text(8, original)]), ...stops.flat()])]);
+  const feed = (version: string, at: number, ...trips: number[][]) => Buffer.from([...part(1, [...text(1, '2.0'), ...num(3, at / 1000), ...text(4, version)]), ...trips.flat()]);
+
+  const NOW = Date.parse('2026-06-10T07:30:00Z'); // 9:30 in Zürich
+  const dir = path.join(temp, 'delays');
+  const write = (name: string, ...lines: string[]) => fs.writeFileSync(path.join(dir, name), `${lines.join('\n')}\n`);
+  const regionWithLive = () => {
+    fs.mkdirSync(dir, { recursive: true });
+    write('stops.txt', 'stop_id,stop_name,stop_lat,stop_lon', '1,Zürich HB,47.38,8.54', '2,Olten,47.35,7.9', '3,Bern,46.95,7.44');
+    write('routes.txt', 'route_id,route_short_name,route_long_name,route_type,route_color', 'r,IC1,SBB,2,');
+    write('calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date');
+    write('calendar_dates.txt', 'service_id,date,exception_type', 's,20260610,1');
+    write('trips.txt', 'route_id,service_id,trip_id,trip_headsign,shape_id,original_trip_id', 'r,s,a,Bern,s,op:a', 'r,s,b,Bern,s,op:b');
+    write('stop_times.txt', 'trip_id,arrival_time,departure_time,stop_id,stop_sequence', ...['a', 'b'].flatMap((id) => [`${id},09:00:00,09:00:00,1,1`, `${id},09:40:00,09:42:00,2,2`, `${id},10:00:00,10:00:00,3,3`]));
+    write('shapes.txt', 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence', 's,47.38,8.54,1', 's,47.35,7.9,2', 's,46.95,7.44,3');
+    const region = createGtfsRegion({ dir, tz: 'Europe/Zurich', onlyDays: ['20260610'], runKey: (t: { id: string }, ymd: string) => `c${ymd.slice(6)}${t.id}`, headsigns: true, keepLate: true });
+    return { region, live: createSwissLive({ region, feedVersion: '20260608', key: '' }) };
+  };
+  const rowOf = (region: { trains: (at: number) => { CisloVlaku: string }[] }, key: string, at = NOW) => region.trains(at).find((row) => row.CisloVlaku === key);
+
+  it('reads delays, early trains and cancelled ones from the feed', () => {
+    const read = decodeTripUpdates(feed('20260608', NOW, trip('a', 'op:a', [stop(1, null, 0), stop(2, -30, 300)]), trip('x', '', []), trip('b', 'op:b', [], 3)), (id: string) => id !== 'x');
+    expect(read).toMatchObject({ version: '20260608', at: NOW });
+    expect(read.trips).toEqual([
+      { tripId: 'a', original: 'op:a', date: '20260610', cancelled: false, stops: [[1, null, 0], [2, -30, 300]] },
+      { tripId: 'b', original: 'op:b', date: '20260610', cancelled: true, stops: [] },
+    ]);
+    expect(() => decodeTripUpdates(feed('20260608', NOW, trip('a', '', [])).subarray(0, 30))).toThrow();
+  });
+
+  it('carries a delay on to the stops the feed leaves out', () => {
+    const reports = [[2, 60, 120], [4, 180, null]];
+    expect([1, 2, 3, 4, 5].map((seq) => delayAt(reports, seq, true))).toEqual([60, 60, 120, 180, 180]);
+    expect(delayAt(reports, 2, false)).toBe(120);
+    expect(delayAt([[1, -60, -60]], 1, true)).toBe(0);
+  });
+
+  it('shows a late train where it is, and only the trains with a report as reported', () => {
+    const { region, live } = regionWithLive();
+    live.apply(NOW);
+    expect(rowOf(region, 'c10a')).toMatchObject({ Meska: 0, MeskaSek: undefined });
+    live.take(feed('20260608', NOW, trip('a', 'op:a', [stop(1, null, 600), stop(3, 300, null)])));
+    live.apply(NOW);
+    expect(rowOf(region, 'c10a')).toMatchObject({ Meska: 10, MeskaSek: 600 });
+    expect(rowOf(region, 'c10b')).toMatchObject({ Meska: 0, MeskaSek: undefined });
+    expect(region.detail('c10a', NOW)).toMatchObject({ status: 'live', stops: [{ departure: '09:10' }, { arrival: '09:50', scheduledArrival: '09:40' }, { arrival: '10:05' }] });
+    expect(region.board('Bern', true, NOW).map((row: { trainNumber: string; delayMinutes: number }) => [row.trainNumber, row.delayMinutes])).toEqual([['c10a', 5], ['c10b', 0]]);
+  });
+
+  it('keeps a train that is still on its way long after its last arrival should have been', () => {
+    const { region, live } = regionWithLive();
+    const at = NOW + 50 * 60_000; // 10:20, twenty minutes after the end
+    live.take(feed('20260608', at, trip('a', 'op:a', [stop(1, null, 1800)])));
+    live.apply(at);
+    expect(region.trains(at).map((row: { CisloVlaku: string }) => row.CisloVlaku)).toEqual(['c10a']);
+  });
+
+  it('takes a cancelled train off the map and the boards', () => {
+    const { region, live } = regionWithLive();
+    live.take(feed('20260608', NOW, trip('a', 'op:a', [], 3)));
+    live.apply(NOW);
+    expect(rowOf(region, 'c10a')).toBeUndefined();
+    expect(region.board('Bern', true, NOW)).toHaveLength(1);
+  });
+
+  it('trusts the trip ids only within one edition of the timetable', () => {
+    const { region, live } = regionWithLive();
+    live.take(feed('20260611', NOW, trip('a', 'op:b', [stop(1, null, 600)])));
+    live.apply(NOW);
+    expect(rowOf(region, 'c10a')).toMatchObject({ Meska: 0 });
+    expect(rowOf(region, 'c10b')).toMatchObject({ Meska: 10 });
+  });
+
+  it('forgets reports that have grown old', () => {
+    const { region, live } = regionWithLive();
+    live.take(feed('20260608', NOW - 10 * 60_000, trip('a', 'op:a', [stop(1, null, 600)])));
+    live.apply(NOW);
+    expect(rowOf(region, 'c10a')).toMatchObject({ MeskaSek: undefined });
   });
 });

@@ -88,11 +88,11 @@ export function seoFor(locale: AppLocale, state: SeoState): { title: string; des
   }
   if (REGION_ID === 'ch') {
     return {
-      title: pick(SEO_PAGES.ch.title, 'Vlaky ve Švýcarsku na mapě podle jízdního řádu | Môj Vlak', 'Trains in Switzerland on a map, by the timetable | Môj Vlak'),
+      title: pick(SEO_PAGES.ch.title, 'Vlaky ve Švýcarsku na mapě, zpoždění | Môj Vlak', 'Trains in Switzerland on a map, with delays | Môj Vlak'),
       description: pick(
         SEO_PAGES.ch.description,
-        'Mapa vlaků ve Švýcarsku: kde má podle jízdního řádu právě být každý vlak, jeho zastávky a odjezdy ze stanic. Zdarma, bez registrace.',
-        'A map of the trains in Switzerland: where each one should be right now by the official timetable, its stops and station boards. Free, no account.'
+        'Mapa vlaků ve Švýcarsku: kde je podle řádu a hlášených zpoždění každý vlak, jeho zastávky a odjezdy ze stanic. Zdarma, bez registrace.',
+        'A map of the trains in Switzerland: where each one is by the timetable and reported delays, its stops and station boards. Free, no account.'
       ),
     };
   }
