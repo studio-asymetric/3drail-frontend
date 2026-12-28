@@ -917,7 +917,7 @@ const App: React.FC = () => {
       return t.delayMinutes(focusedTrain.delayMinutes);
     }
     if (focusedTrain.delayMinutes === 0) {
-      return t.onTime;
+      return REGION_ID === 'ch' ? t.byTimetable : t.onTime;
     }
     return focusedTrain.delayText || '';
   }, [focusedTrain, t]);
@@ -2275,8 +2275,8 @@ const App: React.FC = () => {
           menuShow: t.menuShow,
           modeNames: { rail: t.modeRail, metro: t.modeMetro, tram: t.modeTram, trolley: t.modeTrolley, bus: t.modeBus },
           menuStudio: t.menuStudio,
-          regionNames: { sk: t.regionSk, pid: t.regionPid, jmk: t.regionJmk },
-          regionMeta: { sk: t.regionSkMeta, pid: t.regionPidMeta, jmk: t.regionJmkMeta },
+          regionNames: { sk: t.regionSk, pid: t.regionPid, jmk: t.regionJmk, ch: t.regionCh },
+          regionMeta: { sk: t.regionSkMeta, pid: t.regionPidMeta, jmk: t.regionJmkMeta, ch: t.regionChMeta },
         }}
       />
       {!toastsInDock && toastList}
@@ -2638,7 +2638,7 @@ const App: React.FC = () => {
                     delayMinutes > 0
                       ? t.delayMinutesShort(delayMinutes)
                       : live
-                        ? t.onTime
+                        ? REGION_ID === 'ch' ? t.byTimetable : t.onTime
                         : '';
                   return (
                     <li key={`${row.datetime ?? row.time}-${row.code}-${index}`}>
@@ -2674,6 +2674,8 @@ const App: React.FC = () => {
                 })}
               </ol>
             </DockScroller>
+            {/* a Swiss board is our own reading of the timetable: neither site knows those stations */}
+            {REGION_ID !== 'ch' && (
             <a
               className="dock__cp-link"
               href={`${REGION_ID === 'sk' ? 'https://cp.sk/vlakbusmhd/odchody/' : displayStation.id.startsWith('stop:') ? 'https://idos.cz/vlakyautobusymhdvse/odjezdy/' : 'https://idos.cz/vlaky/odjezdy/'}?f=${encodeURIComponent(displayStation.name)}&submit=true&changeShield=true${
@@ -2684,6 +2686,7 @@ const App: React.FC = () => {
             >
               {REGION_ID === 'sk' ? t.openOnCpSk : t.openOnIdos}
             </a>
+            )}
             </div>
           </div>
         ) : displayAlerts ? (

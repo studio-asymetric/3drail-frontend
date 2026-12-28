@@ -76,9 +76,11 @@ function ymdOf(ms, tz) {
     .replaceAll('-', '');
 }
 
+/** 0 Monday ... 6 Sunday. */
+const weekdayOf = (ymd) => (new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay() + 6) % 7;
 
 /** Douglas-Peucker on [lat, lng] points: drops vertices closer than `eps` metres to the straight line. */
-function simplifyLine(line, eps = 3) {
+export function simplifyLine(line, eps = 3) {
   if (line.length < 3) return line;
   const keep = new Uint8Array(line.length);
   keep[0] = keep[line.length - 1] = 1;
@@ -114,7 +116,12 @@ function simplifyLine(line, eps = 3) {
 const MODE_BY_TYPE = { 0: 'tram', 1: 'metro', 3: 'bus', 4: 'ferry', 7: 'funicular', 11: 'trolley' };
 const MODE_CODE = { tram: 't', metro: 'm', bus: 'b', ferry: 'f', funicular: 'n', trolley: 'u' };
 
-export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefined }) {
+/**
+ * `onlyDays`: read just the trips that run on these days (YYYYMMDD); `runKey(trip, ymd)`: another way
+ * to name a run; `headsigns`: a train's destination is its headsign, not the last stop we have (the
+ * lines of the region end at its edge, the trains do not).
+ */
+export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefined, onlyDays = null, runKey = null, headsigns = false }) {
   const stops = new Map(); // stop_id -> { name, lat, lng }
   const routes = new Map(); // route_id -> { short, long, color }
   const services = new Map(); // service_id -> { days[7 mon..sun], start, end }
@@ -145,15 +152,17 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     if (!book.has(r.service_id)) book.set(r.service_id, new Set());
     book.get(r.service_id).add(r.date);
   });
-  readCsv(path.join(dir, 'trips.txt'), (r) =>
+  const runsOnSomeDay = (serviceId) => onlyDays.some((ymd) => serviceRuns(serviceId, ymd, weekdayOf(ymd)));
+  readCsv(path.join(dir, 'trips.txt'), (r) => {
+    if (onlyDays && !runsOnSomeDay(r.service_id)) return;
     trips.set(r.trip_id, {
       id: r.trip_id,
       routeId: r.route_id,
       serviceId: r.service_id,
       head: r.trip_headsign,
       shapeId: r.shape_id,
-    })
-  );
+    });
+  });
   const stopTimes = readStopTimes(path.join(dir, 'stop_times.txt'), trips);
   /** The stops of a trip, in order: [{ seq, stopId, arr, dep }]. */
   const stopsOf = (trip) => stopTimes.stops(trip.id);
@@ -206,6 +215,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
   /** Browser-safe unique id of one run: middle part of the trip id plus the service day. */
   const typeOf = (trip) => routes.get(trip.routeId)?.type ?? 2;
   function keyOf(trip, ymd) {
+    if (runKey) return runKey(trip, ymd);
     const mid = trip.id.split('_')[1] ?? trip.id.replace(/\W/g, '').slice(-6);
     const type = typeOf(trip);
     // trams and metro get a letter, so their numbers cannot meet a train's
@@ -229,7 +239,7 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
     for (const dayShift of [-1, 0]) {
       const ymd = ymdOf(nowMs + dayShift * 86_400_000, tz);
       const midnight = localMidnight(ymd, tz);
-      const weekday = (new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay() + 6) % 7;
+      const weekday = weekdayOf(ymd);
       trips.forEach((trip) => {
         if (stopTimes.count(trip.id) < 2 || !serviceRuns(trip.serviceId, ymd, weekday)) return;
         const [first, last] = stopTimes.span(trip.id);
@@ -504,15 +514,17 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         const name = (id) => stops.get(id)?.name ?? '';
         const next = entry.stops[Math.min(lastIdx + 1, entry.stops.length - 1)];
         const delayMin = Math.round(delaySec / 60);
+        const title = `${name(first.stopId)} – ${(headsigns && entry.trip.head) || name(last.stopId)}`;
         rows.push({
           CisloVlaku: entry.key,
           TypVlaku: route?.short ?? 'S',
           ...(typeOf(entry.trip) === 2
             ? {}
             : { Rezim: MODE_BY_TYPE[typeOf(entry.trip)] ?? 'tram', Farba: route?.color ? `#${route.color}` : '' }),
-          NazovVlaku: route?.short ?? "S",
-          Nazov: `${name(first.stopId)} – ${name(last.stopId)}`,
-          Popis: `${name(first.stopId)} – ${name(last.stopId)}`,
+          // the line again, except where the train has no name of its own to show
+          NazovVlaku: headsigns ? '' : route?.short ?? "S",
+          Nazov: title,
+          Popis: title,
           Position: lv?.lat != null ? [lv.lat, lv.lng] : [sim.lat, sim.lng],
           Trasa: [],
           Meska: delayMin,
@@ -592,6 +604,52 @@ export function createGtfsRegion({ dir, tz = 'Europe/Prague', log = () => undefi
         };
       });
       return { source: 'gtfs-region', train: key, status: lv ? 'live' : 'timetable', stops: rows };
+    },
+
+    /**
+     * The board of a station from the timetable: departures (or arrivals) of the coming hours, in the
+     * shape of the cp.sk boards. `trainNumber` is the key of the run, so a row opens its train.
+     */
+    board(stationName, arrivals, nowMs = Date.now(), { hours = 12, limit = 40 } = {}) {
+      const here = new Set();
+      stops.forEach((stop, id) => stop.name === stationName && here.add(id));
+      const found = [];
+      for (const dayShift of here.size > 0 ? [-1, 0, 1] : []) {
+        const ymd = ymdOf(nowMs + dayShift * 86_400_000, tz);
+        const midnight = localMidnight(ymd, tz);
+        const weekday = weekdayOf(ymd);
+        trips.forEach((trip) => {
+          const [start, end] = stopTimes.span(trip.id);
+          if (midnight + end * 1000 < nowMs || midnight + start * 1000 > nowMs + hours * 3_600_000) return;
+          if (!serviceRuns(trip.serviceId, ymd, weekday)) return;
+          const list = stopsOf(trip);
+          list.forEach((stop, i) => {
+            if (!here.has(stop.stopId) || i === (arrivals ? 0 : list.length - 1)) return;
+            const at = midnight + (arrivals ? stop.arr ?? stop.dep : stop.dep ?? stop.arr) * 1000;
+            if (at < nowMs - 30_000 || at > nowMs + hours * 3_600_000) return;
+            found.push({ at, sec: (at - midnight) / 1000, trip, ymd, list });
+          });
+        });
+      }
+      return found
+        .sort((a, b) => a.at - b.at)
+        .slice(0, limit)
+        .map(({ at, sec, trip, ymd, list }) => {
+          const route = routes.get(trip.routeId);
+          const end = stops.get(list[arrivals ? 0 : list.length - 1].stopId)?.name ?? '';
+          return {
+            time: clock(sec),
+            datetime: new Date(at).toISOString(),
+            code: route?.short ?? '',
+            trainId: '',
+            trainNumber: keyOf(trip, ymd),
+            destination: arrivals ? end : (headsigns && trip.head) || end,
+            via: '',
+            operator: route?.long ?? '',
+            delayText: '',
+            delayMinutes: 0,
+          };
+        });
     },
 
     /** [[id, name, lat, lng, tripCount]], one entry per station name. */

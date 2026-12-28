@@ -46,6 +46,8 @@ import { createStationShapesStore } from './stationShapesStore.mjs';
 import { nameStationBuildings } from './stationBuildings.mjs';
 import { createJourneyStore } from './journeys.mjs';
 import { createRegionHub, requestedRegions } from './regions/hub.mjs';
+import { createSwissMap, isSwissRequest } from './regions/swiss.mjs';
+import { splitJourneysBody } from './journeySplit.mjs';
 import { ensureRailwayTunnels, mergeTunnelWays } from './osmTunnels.mjs';
 import { classifyPath, NOT_FOUND_HTML } from './staticSite.mjs';
 import { createStationPages, isStationPagePath, stationNeighbors } from './stationPages.mjs';
@@ -736,23 +738,11 @@ function currentJourneys(reqUrl) {
   );
 }
 
-/**
- * The journeys payload split in two: the timetables, and the route lines they run on. Lines hardly
- * change, so the browser keeps them (also between visits) and fetches only the ones it lacks; each
- * line has a tag that changes when its geometry does.
- */
 const splitCache = new Map(); // etag -> { lite, routes, tags }
 function splitJourneys(body, etag) {
   let split = splitCache.get(etag);
   if (!split) {
-    const payload = JSON.parse(body);
-    const routes = payload.routes ?? {};
-    const tags = {};
-    for (const [sig, route] of Object.entries(routes)) {
-      tags[sig] = crypto.createHash('sha1').update(JSON.stringify(route)).digest('base64url').slice(0, 10);
-    }
-    const lite = JSON.stringify({ v: payload.v ?? 2, tags, journeys: payload.journeys ?? [] });
-    split = { lite, routes, tags };
+    split = splitJourneysBody(body);
     if (splitCache.size > 8) splitCache.delete(splitCache.keys().next().value);
     splitCache.set(etag, split);
   }
@@ -1372,6 +1362,8 @@ async function refreshGtall({ force = false, ping = true, journeys = true } = {}
 }
 
 const regionHub = createRegionHub((message) => logMessage(message));
+// Switzerland runs in a process of its own, only while somebody looks at it
+const swissMap = createSwissMap((message) => logMessage(message));
 // the Brno timetable is built a little after start, so the first visitor finds it ready
 setTimeout(() => regionHub.warm(), 15_000);
 
@@ -2225,6 +2217,10 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('X-Robots-Tag', 'noindex');
     applyProxyPathParams(reqUrl);
     const mode = proxyModeFromRequest(reqUrl);
+    if (isSwissRequest(reqUrl.searchParams, mode)) {
+      swissMap.handle(req, res, reqUrl, mode);
+      return;
+    }
     if (mode === 'osm') {
       await handleOsm(reqUrl, res, req);
       return;

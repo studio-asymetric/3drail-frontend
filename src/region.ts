@@ -10,7 +10,7 @@ export interface RegionBounds {
   maxLng: number;
 }
 
-export type RegionId = 'sk' | 'pid' | 'jmk';
+export type RegionId = 'sk' | 'pid' | 'jmk' | 'ch';
 
 export interface RegionInfo {
   id: RegionId;
@@ -38,11 +38,18 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
     path: '/brno',
     bounds: { minLat: 48.65, maxLat: 49.65, minLng: 15.95, maxLng: 17.65 },
   },
+  // Switzerland: trains only, placed by the timetable (no live positions are published).
+  ch: {
+    id: 'ch',
+    path: '/svajciarsko',
+    bounds: { minLat: 45.8, maxLat: 47.85, minLng: 5.9, maxLng: 10.55 },
+  },
 };
 
 export function regionFromPath(pathname: string): RegionId {
   // /pid and /jmk are the old addresses: the server redirects them, this covers one that does not yet
   if (/^\/(praha|pid)(\/|$)/i.test(pathname)) return 'pid';
+  if (/^\/svajciarsko(\/|$)/i.test(pathname)) return 'ch';
   return /^\/(brno|jmk)(\/|$)/i.test(pathname) ? 'jmk' : 'sk';
 }
 
@@ -55,15 +62,17 @@ export const regionsQuery = (): string => (REGION_ID === 'sk' ? '' : `&regions=$
 /** What a vehicle is: trains are "rail"; the Prague and Brno feeds also have the others. */
 export type VehicleMode = 'rail' | 'metro' | 'tram' | 'trolley' | 'bus';
 export const VEHICLE_MODES: VehicleMode[] = ['rail', 'metro', 'tram', 'trolley', 'bus'];
-/** The modes a region has (Brno has no metro). */
+/** The modes a region has (Brno has no metro, Slovakia and Switzerland have trains only). */
 export const regionModes = (region: RegionId): VehicleMode[] =>
-  region === 'jmk' ? VEHICLE_MODES.filter((mode) => mode !== 'metro') : VEHICLE_MODES;
+  region === 'sk' || region === 'ch' ? ['rail'] : region === 'jmk' ? VEHICLE_MODES.filter((mode) => mode !== 'metro') : VEHICLE_MODES;
 
 const MODES_KEY = 'mojvlak-modes';
 /** Buses are many and off until someone asks for them. */
 const DEFAULT_MODES: VehicleMode[] = VEHICLE_MODES.filter((mode) => mode !== 'bus');
 
 export function readStoredModes(): VehicleMode[] {
+  // a choice made on the Prague page must not empty a map that has only trains
+  if (regionModes(REGION_ID).length === 1) return regionModes(REGION_ID);
   try {
     const parsed = JSON.parse(window.localStorage.getItem(MODES_KEY) ?? 'null');
     if (Array.isArray(parsed)) {

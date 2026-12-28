@@ -22,7 +22,7 @@ export function stopKindsOf(modes: VehicleMode[]): number {
 
 /** Tram, metro and bus stops of the region. */
 export async function fetchTransitStops(kinds: number, signal?: AbortSignal): Promise<TransitStop[] | null> {
-  if (REGION_ID === 'sk' || kinds === 0) {
+  if (REGION_ID === 'sk' || REGION_ID === 'ch' || kinds === 0) {
     return null;
   }
   try {

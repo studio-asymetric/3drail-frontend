@@ -42,6 +42,8 @@ Mount a persistent volume at `/data` so the train cache and the railway-vector c
 | `DELAY_HISTORY_DIR` | `/data/delay-history` (next to the train cache) |
 | `DELAY_HISTORY_DAYS` | `400` (older days are deleted) |
 | `DELAY_SAMPLE_MINUTES` | `5` (fetch the train list for the history when nobody else has; `0` turns it off) |
+| `CH_DATA_DIR` | `/data/region/ch` (two weeks of Swiss trains, about 50 MB) |
+| `CH_MAX_RSS_MB` | `500` (the Swiss map's own process is stopped above this) |
 | `MAPTILER_KEY` | MapTiler Cloud key for rail-vector extraction (not required for the basemap) |
 
 Set `MAPTILER_KEY` in Coolify so railway geometry can be built from MapTiler extracts. The basemap itself uses OpenFreeMap and does not need that key. After the first visit the tiles are kept on disk.

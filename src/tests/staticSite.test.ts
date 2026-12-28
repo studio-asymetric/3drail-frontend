@@ -6,6 +6,8 @@ describe('classifyPath', () => {
     expect(classifyPath('/')).toEqual({ kind: 'spa', file: 'index.html' });
     expect(classifyPath('/praha')).toEqual({ kind: 'spa', file: 'praha.html' });
     expect(classifyPath('/brno')).toEqual({ kind: 'spa', file: 'brno.html' });
+    expect(classifyPath('/svajciarsko')).toEqual({ kind: 'spa', file: 'svajciarsko.html' });
+    expect(classifyPath('/Svajciarsko/')).toEqual({ kind: 'redirect', to: '/svajciarsko' });
     for (const alias of ['/praha/', '/Praha', '/praha.html']) {
       expect(classifyPath(alias)).toEqual({ kind: 'redirect', to: '/praha' });
     }

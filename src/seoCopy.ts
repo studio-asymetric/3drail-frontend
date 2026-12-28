@@ -1,10 +1,10 @@
 /**
- * Crawlable copy for the three real maps. The Vite build writes this into each HTML file,
+ * Crawlable copy for the four real maps. The Vite build writes this into each HTML file,
  * and the titles stay in sync with the tab title the app sets after load (seo.ts).
- * Slovakia's page is in Slovak, Prague's and Brno's are in Czech.
+ * Slovakia's and Switzerland's pages are in Slovak, Prague's and Brno's are in Czech.
  * Lastmod changes only when this copy changes — not on every build.
  */
-export const SEO_LASTMOD = '2026-12-26';
+export const SEO_LASTMOD = '2026-12-28';
 
 export interface SeoFaq {
   q: string;
@@ -14,9 +14,9 @@ export interface SeoFaq {
 export type SeoBlock = { h2: string } | { p: string } | { ul: string[] };
 
 export interface SeoPage {
-  id: 'sk' | 'pid' | 'jmk';
-  path: '/' | '/praha' | '/brno';
-  file: 'index.html' | 'praha.html' | 'brno.html';
+  id: 'sk' | 'pid' | 'jmk' | 'ch';
+  path: '/' | '/praha' | '/brno' | '/svajciarsko';
+  file: 'index.html' | 'praha.html' | 'brno.html' | 'svajciarsko.html';
   lang: 'sk' | 'cs';
   ogImage: string;
   title: string;
@@ -34,14 +34,14 @@ const CHROME = {
     ogLocale: 'sk_SK',
     faqHeading: 'Časté otázky',
     mapsLabel: 'Mapy',
-    maps: { sk: 'Poloha vlakov na Slovensku', pid: 'Poloha vlakov PID, Praha', jmk: 'Poloha vlakov JMK, Brno' },
+    maps: { sk: 'Poloha vlakov na Slovensku', pid: 'Poloha vlakov PID, Praha', jmk: 'Poloha vlakov JMK, Brno', ch: 'Vlaky vo Švajčiarsku' },
     noscript: 'Na zobrazenie mapy vlakov je potrebný JavaScript.',
   },
   cs: {
     ogLocale: 'cs_CZ',
     faqHeading: 'Časté dotazy',
     mapsLabel: 'Mapy',
-    maps: { sk: 'Poloha vlaků na Slovensku', pid: 'Poloha vlaků PID, Praha', jmk: 'Poloha vlaků IDS JMK, Brno' },
+    maps: { sk: 'Poloha vlaků na Slovensku', pid: 'Poloha vlaků PID, Praha', jmk: 'Poloha vlaků IDS JMK, Brno', ch: 'Vlaky ve Švýcarsku' },
     noscript: 'K zobrazení mapy vlaků je potřeba JavaScript.',
   },
 } as const;
@@ -206,12 +206,66 @@ export const SEO_PAGES: Record<SeoPage['id'], SeoPage> = {
     english:
       'This page is the live IDS JMK map: trains, trams and trolleybuses in Brno and South Moravia. There is no metro. Buses stay off until you turn them on. Free, no account.',
   },
+  ch: {
+    id: 'ch',
+    path: '/svajciarsko',
+    file: 'svajciarsko.html',
+    lang: 'sk',
+    ogImage: 'og-image-svajciarsko.png',
+    title: 'Vlaky vo Švajčiarsku na mape podľa poriadku | Môj Vlak',
+    description:
+      'Mapa vlakov vo Švajčiarsku: kde má podľa cestovného poriadku práve byť každý vlak, jeho zastávky a odchody zo staníc. Zadarmo, bez registrácie.',
+    ogAlt: 'Mapa vlakov vo Švajčiarsku podľa cestovného poriadku',
+    h1: 'Vlaky vo Švajčiarsku na mape',
+    blocks: [
+      {
+        p: 'Táto stránka je mapa vlakov vo Švajčiarsku: diaľkové a regionálne vlaky, S-Bahn aj horské železnice. Autobusy a električky na nej nie sú.',
+      },
+      { h2: 'Ako nájsť vlak alebo stanicu' },
+      {
+        p: 'Do vyhľadávania zadajte linku alebo názov stanice. Panel ukáže zastávky vlaku a ich časy, kliknutím na stanicu otvoríte odchody a príchody. Sledovanie drží vybraný vlak na mape. Na mapu Slovenska, Prahy alebo Brna vedú odkazy nižšie.',
+      },
+      { h2: 'Odkiaľ je poloha' },
+      {
+        p: 'Švajčiarsko nezverejňuje živé polohy vlakov. Vlaky sú preto na mape tam, kde majú práve byť podľa oficiálneho cestovného poriadku z opentransportdata.swiss. Meškania mapa nepozná: vlak, ktorý mešká, je v skutočnosti ďalej vzadu.',
+      },
+      {
+        ul: [
+          'Všetky vlaky na švajčiarskej sieti.',
+          'Zastávky a časy podľa cestovného poriadku.',
+          'Odchody a príchody zo staníc.',
+          'Bez meškaní a bez živej polohy.',
+        ],
+      },
+    ],
+    faqs: [
+      {
+        q: 'Je poloha vlakov živá?',
+        a: 'Nie. Je vypočítaná z cestovného poriadku, lebo Švajčiarsko živé polohy vlakov nezverejňuje. Na cestu si čas overte u dopravcu.',
+      },
+      {
+        q: 'Prečo sa mapa niekedy načítava dlhšie?',
+        a: 'Mapa Švajčiarska beží, len keď si ju niekto pozerá. Prvý návštevník chvíľu počká, kým sa pripraví cestovný poriadok.',
+      },
+      {
+        q: 'Odkiaľ sú dáta?',
+        a: 'Cestovný poriadok je z opentransportdata.swiss, koľaje z OpenStreetMap. Môj Vlak ich len zobrazuje a dopravu neprevádzkuje.',
+      },
+      {
+        q: 'Kde končia medzinárodné vlaky?',
+        a: 'Vlaky do Paríža, Milána alebo Hamburgu mapa sleduje po okraj Švajčiarska a jeho blízkeho okolia. Cieľ vlaku je napísaný v paneli.',
+      },
+    ],
+    english:
+      'This page is a map of the trains in Switzerland, placed by the official timetable. Switzerland publishes no live train positions, so delays are not shown. Free, no account.',
+  },
 };
 
 export function pageForPath(urlPath: string): SeoPage {
   const path = (urlPath.split('?')[0] ?? '/').replace(/\/+$/, '') || '/';
   if (path === '/praha' || path === '/pid') return SEO_PAGES.pid;
   if (path === '/brno' || path === '/jmk') return SEO_PAGES.jmk;
+  if (path === '/svajciarsko') return SEO_PAGES.ch;
   return SEO_PAGES.sk;
 }
 
@@ -354,7 +408,7 @@ export function renderIndexHtml(template: string, page: SeoPage, siteUrl: string
 
 export function sitemapXml(siteUrl: string): string {
   const origin = siteUrl.replace(/\/+$/, '');
-  const urls = [SEO_PAGES.sk, SEO_PAGES.pid, SEO_PAGES.jmk]
+  const urls = [SEO_PAGES.sk, SEO_PAGES.pid, SEO_PAGES.jmk, SEO_PAGES.ch]
     .map(
       (page) =>
         `  <url>\n    <loc>${origin}${page.path === '/' ? '/' : page.path}</loc>\n    <lastmod>${SEO_LASTMOD}</lastmod>\n  </url>`

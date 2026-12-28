@@ -3,7 +3,7 @@
  * og-image-praha.png and og-image-brno.png in Czech): the look of the train panel, with the logo and
  * a vertical timeline that has the current station on it, over a faint rail map of the region.
  *
- *   node scripts/buildOgImage.mjs [sk praha brno]
+ *   node scripts/buildOgImage.mjs [sk praha brno svajciarsko]
  *
  * Needs Chrome, Chromium or Edge (it renders an HTML page headless and keeps the screenshot);
  * set CHROME_PATH if it is not in the usual place.
@@ -92,6 +92,25 @@ const CARDS = {
       ['Letovice', '17:55', '17:58', 'ahead'],
     ],
   },
+  svajciarsko: {
+    out: 'og-image-svajciarsko.png',
+    region: 'ch',
+    claim: 'Vlaky vo<br>Švajčiarsku',
+    text: 'Kde má podľa cestovného poriadku práve byť každý vlak a ktoré zastávky ho čakajú.',
+    train: 'IC 1',
+    from: 'Zürich',
+    to: 'Genève',
+    // no delay is known there: the line under the title names only the station
+    delay: 0,
+    delayWord: '',
+    stops: [
+      ['Zürich HB', '17:32', '17:32', 'passed'],
+      ['Bern', '18:28', '18:28', 'current'],
+      ['Fribourg', '18:55', '18:55', 'ahead'],
+      ['Lausanne', '19:40', '19:40', 'ahead'],
+      ['Genève', '20:18', '20:18', 'ahead'],
+    ],
+  },
 };
 
 const htmlOf = (card) => {
@@ -158,7 +177,7 @@ const htmlOf = (card) => {
   <div class="card">
     <div class="id"><span class="pill">${card.train}</span><span class="route">${card.from} <i>→</i> ${card.to}</span></div>
     <div class="status">
-      <span class="delay"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 4.4V8l2.4 1.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span><b>${card.delay} min</b> ${card.delayWord}</span></span>
+      ${card.delay ? `<span class="delay"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 4.4V8l2.4 1.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span><b>${card.delay} min</b> ${card.delayWord}</span></span>` : ''}
       <span class="here"><svg class="ic" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.35"/><path d="M8 7.1v4.2M8 5.4h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>${current}</span>
     </div>
     <div class="rule"></div>

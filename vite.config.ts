@@ -88,6 +88,7 @@ function seoPlugin(): Plugin {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'praha.html'), renderIndexHtml(withSketch(template, false), SEO_PAGES.pid, SITE_URL));
       fs.writeFileSync(path.join(dir, 'brno.html'), renderIndexHtml(withSketch(template, false), SEO_PAGES.jmk, SITE_URL));
+      fs.writeFileSync(path.join(dir, 'svajciarsko.html'), renderIndexHtml(withSketch(template, false), SEO_PAGES.ch, SITE_URL));
       fs.writeFileSync(path.join(dir, '404.html'), NOT_FOUND_HTML);
       fs.writeFileSync(path.join(dir, 'sitemap.xml'), sitemapXml(SITE_URL));
       fs.writeFileSync(path.join(dir, 'robots.txt'), robotsTxt(SITE_URL));
