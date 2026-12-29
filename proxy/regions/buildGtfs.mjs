@@ -44,9 +44,7 @@ function splitCsv(line) {
 }
 
 /** Stream a GTFS file: calls onRow(rowObject, rawLine) for each row; returns the header line. */
-let inDir = '';
-let outDir = '';
-async function stream(file, onRow) {
+async function stream(inDir, file, onRow) {
   const rl = readline.createInterface({ input: fs.createReadStream(path.join(inDir, file), 'utf8'), crlfDelay: Infinity });
   let header = null;
   let headerLine = '';
@@ -66,10 +64,10 @@ async function stream(file, onRow) {
   return headerLine;
 }
 
-async function filterFile(file, keep) {
+async function filterFileInto(inDir, outDir, file, keep) {
   const out = fs.createWriteStream(path.join(outDir, file));
   let count = 0;
-  const header = await stream(file, (row, line) => {
+  const header = await stream(inDir, file, (row, line) => {
     if (keep(row)) {
       out.write(`${line}\n`);
       count += 1;
@@ -84,8 +82,10 @@ async function filterFile(file, keep) {
 }
 
 export async function buildRailSubset(inDirArg, outDirArg, log = console.log) {
-  inDir = path.resolve(inDirArg);
-  outDir = path.resolve(outDirArg);
+  // of this call only: Prague and Brno can be built at the same time
+  const inDir = path.resolve(inDirArg);
+  const outDir = path.resolve(outDirArg);
+  const filterFile = (file, keep) => filterFileInto(inDir, outDir, file, keep);
   fs.mkdirSync(outDir, { recursive: true });
 const railRoutes = new Set();
 const otherRoutes = new Set();
@@ -128,7 +128,7 @@ const toSec = (text) => {
   const otherOut = fs.createWriteStream(path.join(outDir, 'other_stop_times.txt'));
   let railRows = 0;
   let otherRows = 0;
-  const header = await stream('stop_times.txt', (r, line) => {
+  const header = await stream(inDir, 'stop_times.txt', (r, line) => {
     const bit = TYPE_BIT[tripType.get(r.trip_id)] ?? 0;
     if (bit) stopMask.set(r.stop_id, (stopMask.get(r.stop_id) ?? 0) | bit);
     if (trips.has(r.trip_id)) {
