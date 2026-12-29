@@ -68,8 +68,15 @@ const EDGE_SECONDS = 5 * 60;
 const OFF_LINE_METERS = 900;
 /** Seconds for the shown position to close most of the gap to a new target. */
 const EASE_SECONDS = 2.5;
-/** The fastest (m/s) a drawn train closes a gap on the timetable. */
+/**
+ * How fast (m/s) a drawn train closes a gap on the timetable, on top of the train's own speed: a
+ * limit on the whole movement kept a train running at 160 km/h kilometres behind for minutes
+ * (Ex 620). Far behind it closes in quicker still, so any gap is gone in about 20 s.
+ */
 const EASE_MAX_SPEED = 45;
+const EASE_FAR_SECONDS = 8;
+/** Not drawn for this long (a tab in the background): the train is put where it is now, not run there. */
+const RESUME_JUMP_SECONDS = 5;
 /** Gaps larger than this are jumped instead of eased (e.g. after a long pause). */
 const SNAP_METERS = 6000;
 /** A pill shown ahead of the model moves on at this share of the train's speed until it is caught up. */
@@ -1334,9 +1341,13 @@ export class JourneyAnimator {
     if (!journey || !state || target == null) {
       return null;
     }
-    const dt = state.lastMs > 0 ? Math.min(5, Math.max(0, (nowMs - state.lastMs) / 1000)) : 0;
+    const elapsed = state.lastMs > 0 ? Math.max(0, (nowMs - state.lastMs) / 1000) : 0;
+    const dt = Math.min(5, elapsed);
     state.lastMs = nowMs;
     let shown = state.shownAlong ?? target;
+    if (!state.live && elapsed > RESUME_JUMP_SECONDS) {
+      shown = target;
+    }
     const gap = target - shown;
     if (state.live && gap <= SNAP_METERS) {
       // Never pinging: a new fix shows how far off the guess was; the drawn vehicle speeds up or slows
@@ -1374,8 +1385,10 @@ export class JourneyAnimator {
       shown = target;
       this.noteCorrection(train, gap);
     } else if (gap > 0) {
-      // closing a gap on the timetable: quickly, but never faster than a train can run
-      shown += Math.min(gap * Math.min(1, dt / EASE_SECONDS), EASE_MAX_SPEED * dt);
+      // closing a gap on the timetable: the train's own movement, plus a quick but eased catch-up
+      const pace = Math.max(0, (this.target(train, nowMs + 1000) ?? target) - target);
+      const catchUp = Math.min(gap / EASE_SECONDS, EASE_MAX_SPEED + gap / EASE_FAR_SECONDS);
+      shown += Math.min(gap, (pace + catchUp) * dt);
     } else if (gap < -1 && !state.live) {
       // A little ahead of where the train should be (a raised delay, or opening it swapped the
       // feed's delay for ZSR's estimates): keep rolling, slower than the train, so the model
