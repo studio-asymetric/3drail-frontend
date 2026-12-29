@@ -3,7 +3,7 @@ import { REGION_ID } from '../region';
 
 /** Tram and metro tracks of the region (Prague), or null when the region has none or the request fails. */
 export async function fetchTransitLines(signal?: AbortSignal): Promise<FeatureCollection | null> {
-  if (REGION_ID === 'sk') {
+  if (REGION_ID === 'sk' || REGION_ID === 'ch') {
     return null;
   }
   try {

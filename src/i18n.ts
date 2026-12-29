@@ -39,7 +39,7 @@ export function detectLocale(): AppLocale {
  */
 export function firstLocale(region: RegionId = REGION_ID): AppLocale {
   const detected = detectLocale();
-  return region !== 'sk' && detected !== 'sk' ? 'cs' : detected;
+  return (region === 'pid' || region === 'jmk') && detected !== 'sk' ? 'cs' : detected;
 }
 
 export function readStoredLocale(): AppLocale {
@@ -105,6 +105,7 @@ export type Copy = {
   regionSk: string;
   regionPid: string;
   regionJmk: string;
+  regionCh: string;
   menuDarkMode: string;
   menuAbout: string;
   menuStations: string;
@@ -118,6 +119,7 @@ export type Copy = {
   regionSkMeta: string;
   regionPidMeta: string;
   regionJmkMeta: string;
+  regionChMeta: string;
   follow: string;
   following: string;
   toastPositionCorrected: (km: string, back: boolean) => string;
@@ -136,6 +138,8 @@ export type Copy = {
   lastPosition: string;
   train: string;
   onTime: string;
+  /** Where delays are not published: said instead of "on time". */
+  byTimetable: string;
   delayMinutes: (minutes: number) => string;
   delayMinutesShort: (minutes: number) => string;
   loadingGtfs: string;
@@ -220,6 +224,7 @@ const sk: Copy = {
   regionSk: 'Slovensko',
   regionPid: 'Praha a okolie (PID)',
   regionJmk: 'Brno a Juhomoravský kraj (JMK)',
+  regionCh: 'Švajčiarsko',
   menuDarkMode: 'Tmavý režim',
   menuAbout: 'O aplikácii',
   menuStations: 'Stanice a odchody',
@@ -233,6 +238,7 @@ const sk: Copy = {
   regionSkMeta: 'Všetky vlaky · naživo',
   regionPidMeta: 'PID · naživo',
   regionJmkMeta: 'IDS JMK · naživo',
+  regionChMeta: 'Vlaky · podľa cestovného poriadku',
   follow: 'Sledovať',
   following: 'Sledujem',
   toastPositionCorrected: (km, back) =>
@@ -252,6 +258,7 @@ const sk: Copy = {
   lastPosition: 'Posledná poloha',
   train: 'Vlak',
   onTime: 'Načas',
+  byTimetable: 'Podľa poriadku',
   delayMinutes: (minutes) => `${minutes} min meškanie`,
   delayMinutesShort: (minutes) => `${minutes} min`,
   loadingGtfs: 'Načítavam údaje GTFS…',
@@ -337,6 +344,7 @@ const en: Copy = {
   regionSk: 'Slovakia',
   regionPid: 'Prague and surroundings (PID)',
   regionJmk: 'Brno and South Moravia (JMK)',
+  regionCh: 'Switzerland',
   menuDarkMode: 'Dark mode',
   menuAbout: 'About the app',
   menuStations: 'Stations and departures',
@@ -350,6 +358,7 @@ const en: Copy = {
   regionSkMeta: 'All trains · live',
   regionPidMeta: 'PID · live',
   regionJmkMeta: 'IDS JMK · live',
+  regionChMeta: 'Trains · by the timetable',
   follow: 'Follow',
   following: 'Following',
   toastPositionCorrected: (km, back) =>
@@ -369,6 +378,7 @@ const en: Copy = {
   lastPosition: 'Last reported position',
   train: 'Train',
   onTime: 'On time',
+  byTimetable: 'By timetable',
   delayMinutes: (minutes) => `${minutes} min delay`,
   delayMinutesShort: (minutes) => `${minutes} min`,
   loadingGtfs: 'Loading GTFS data…',
@@ -458,6 +468,7 @@ const cs: Copy = {
   regionSk: 'Slovensko',
   regionPid: 'Praha a okolí (PID)',
   regionJmk: 'Brno a Jihomoravský kraj (JMK)',
+  regionCh: 'Švýcarsko',
   menuDarkMode: 'Tmavý režim',
   menuAbout: 'O aplikaci',
   menuStations: 'Stanice a odjezdy',
@@ -471,6 +482,7 @@ const cs: Copy = {
   regionSkMeta: 'Všechny vlaky · živě',
   regionPidMeta: 'PID · živě',
   regionJmkMeta: 'IDS JMK · živě',
+  regionChMeta: 'Vlaky · podle jízdního řádu',
   follow: 'Sledovat',
   following: 'Sleduji',
   toastPositionCorrected: (km, back) =>
@@ -490,6 +502,7 @@ const cs: Copy = {
   lastPosition: 'Poslední poloha',
   train: 'Vlak',
   onTime: 'Včas',
+  byTimetable: 'Podle řádu',
   delayMinutes: (minutes) => `${minutes} min zpoždění`,
   delayMinutesShort: (minutes) => `${minutes} min`,
   loadingGtfs: 'Načítám údaje GTFS…',

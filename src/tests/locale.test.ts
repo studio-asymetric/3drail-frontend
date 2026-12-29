@@ -40,6 +40,7 @@ describe('the language a first-time visitor gets', () => {
     expect(firstLocale('pid')).toBe('cs');
     expect(firstLocale('jmk')).toBe('cs');
     expect(firstLocale('sk')).toBe('en');
+    expect(firstLocale('ch')).toBe('en');
     visitor('Europe/Bratislava', ['en-US']);
     expect(firstLocale('pid')).toBe('sk');
   });

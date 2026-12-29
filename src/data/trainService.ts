@@ -393,7 +393,7 @@ export function contrastInk(fill: string): string {
 /** What a train is called on screen: "Ex 526". A region vehicle has no number people know, so just its line ("S49", "136"). */
 export function trainLabel(train: { trainType?: string; trainNumber: string }): string {
   const type = train.trainType?.trim() ?? '';
-  if (/^p\d/.test(train.trainNumber)) {
+  if (/^[pc]\d/.test(train.trainNumber)) {
     return type || train.trainNumber;
   }
   return `${type ? `${type} ` : ''}${train.trainNumber}`;

@@ -34,13 +34,13 @@ interface Props {
   logo: string;
 }
 
-const REGION_ORDER: RegionId[] = ['sk', 'pid', 'jmk'];
+const REGION_ORDER: RegionId[] = ['sk', 'pid', 'jmk', 'ch'];
 /** Wider than this the menu is a card in the corner; narrower it fills the screen. */
 const DESKTOP_QUERY = '(min-width: 801px)';
 
 /**
  * Full-screen menu behind the hamburger. Regions are cards with a sketch of their rail network
- * (each region is a page of its own, "/", "/praha" and "/brno", so choosing one opens it); language is a
+ * (each region is a page of its own, "/", "/praha", "/brno" and "/switzerland", so choosing one opens it); language is a
  * two-way switch and the colour mode a toggle.
  */
 export const MainMenu: React.FC<Props> = ({ open, onClose, copy, locale, onLocale, theme, onTheme, onAbout, modes, onToggleMode, logo }) => {
@@ -164,7 +164,7 @@ export const MainMenu: React.FC<Props> = ({ open, onClose, copy, locale, onLocal
           </div>
         </section>
 
-        {REGION_ID !== 'sk' && (
+        {regionModes(REGION_ID).length > 1 && (
           <section className="menu__group">
             <h2 className="menu__label">{copy.menuShow}</h2>
             <div className="menu__chips" role="group" aria-label={copy.menuShow}>

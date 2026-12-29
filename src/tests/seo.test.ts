@@ -40,7 +40,7 @@ describe('crawlable pages', () => {
       expect(page.description.length).toBeLessThanOrEqual(155);
       expect(pageWordCount(page)).toBeGreaterThanOrEqual(150);
       const html = renderIndexHtml(template, page, 'https://mojvlak.sk');
-      const canonical = `https://mojvlak.sk${{ sk: '/', pid: '/praha', jmk: '/brno' }[id]}`;
+      const canonical = `https://mojvlak.sk${{ sk: '/', pid: '/praha', jmk: '/brno', ch: '/switzerland' }[id]}`;
       expect(html).toContain(`<link rel="canonical" href="${canonical}" />`);
       expect(html).toContain(`<title>${page.title}</title>`);
       expect(html).toContain('FAQPage');
@@ -79,12 +79,13 @@ describe('crawlable pages', () => {
     expect(html).not.toContain('<details');
   });
 
-  it('lists only the three canonical urls, with a real lastmod and no priority', () => {
+  it('lists only the four canonical urls, with a real lastmod and no priority', () => {
     const xml = sitemapXml('https://mojvlak.sk');
     expect(xml).toContain('<loc>https://mojvlak.sk/</loc>');
     expect(xml).toContain('<loc>https://mojvlak.sk/praha</loc>');
     expect(xml).toContain('<loc>https://mojvlak.sk/brno</loc>');
-    expect(xml).toContain('<lastmod>2026-12-26</lastmod>');
+    expect(xml).toContain('<loc>https://mojvlak.sk/switzerland</loc>');
+    expect(xml).toContain('<lastmod>2026-12-28</lastmod>');
     expect(xml).not.toContain('changefreq');
     expect(xml).not.toContain('priority');
     expect(pageForPath('/praha/').id).toBe('pid');

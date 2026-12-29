@@ -2,7 +2,7 @@
  * Draws each region as a tiny SVG for the menu's region cards: its outline and the lines
  * passenger trains run on.
  *
- *   node scripts/buildRegionSketches.mjs [proxy = http://127.0.0.1:3001] [only = jmk,pid]
+ *   node scripts/buildRegionSketches.mjs [proxy = http://127.0.0.1:3001] [only = jmk,pid,ch]
  *
  * The outline comes from OpenStreetMap (Nominatim, once), the lines from the proxy's journeys
  * (the routes of the trains running right now, so run it by day). Writes src/data/regionSketch.ts.
@@ -28,6 +28,7 @@ const REGIONS = {
     journeys: '&regions=jmk&only=1',
     outlines: ['state=Jihomoravský kraj&country=Czechia'],
   },
+  ch: { journeys: '&regions=ch&only=1', outlines: ['country=Switzerland'] },
 };
 
 /** Douglas-Peucker on [x, y]. */
@@ -161,6 +162,6 @@ fs.writeFileSync(
   `/** Outline and train lines of each region as small SVG paths (200 x 120), made by scripts/buildRegionSketches.mjs. */
 export const REGION_SKETCH_SIZE = { width: ${W}, height: ${H} };
 
-export const REGION_SKETCH: Record<'sk' | 'pid' | 'jmk', { outline: string; rails: string }> = ${JSON.stringify(out, null, 2)};
+export const REGION_SKETCH: Record<'sk' | 'pid' | 'jmk' | 'ch', { outline: string; rails: string }> = ${JSON.stringify(out, null, 2)};
 `
 );
